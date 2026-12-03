@@ -1,5 +1,7 @@
-import { db, auth } from './firebase-setup.js?v=12.2';
+import { db, auth, functions } from './firebase-setup.js?v=12.3';
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
+import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.3';
 
 export function initHubModule(utils, state, coreUi) {
     const { playSound, switchView, sanitizeHTML, getRoomCreationTime, getArchives, showToast, getColorBadges } = utils;
@@ -155,11 +157,12 @@ export function initHubModule(utils, state, coreUi) {
                 const pool = (window.preloadedRollCards && window.preloadedRollCards.length > 0) ? window.preloadedRollCards : archives;
                 const randomCard = pool[Math.floor(Math.random() * pool.length)];
 
-                cardNameEl.textContent = sanitizeHTML(randomCard.name);
+                cardNameEl.textContent = randomCard.name || '';
                 const imgEl = cardImageContainer.querySelector('img');
                 const imgUrl = randomCard.image_uris?.normal || (randomCard.card_faces && randomCard.card_faces[0].image_uris?.normal) || randomCard.image1;
                 if (imgEl) {
-                    imgEl.src = sanitizeHTML(imgUrl);
+                    const safeSpinImg = safeHttpUrl(imgUrl, 'card_back.webp', { allowRelative: true });
+                    imgEl.src = safeSpinImg;
                     imgEl.style.filter = 'blur(4px) brightness(1.2)';
                     setTimeout(() => { if(imgEl) imgEl.style.filter = 'none'; }, Math.max(20, interval - 20));
                 }
@@ -178,19 +181,27 @@ export function initHubModule(utils, state, coreUi) {
             modalContentEl.style.transform = 'scale(1.05)';
             setTimeout(() => modalContentEl.style.transform = 'scale(1)', 200);
 
-            const safeName = sanitizeHTML(card.name);
-            let img1 = card.image_uris?.normal || (card.card_faces && card.card_faces[0].image_uris?.normal) || card.image1;
-            let img2 = (card.card_faces && card.card_faces[1] && card.card_faces[1].image_uris?.normal) || card.image2 || null;
-            const edhrecSlug = safeName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-            const edhrecLink = `https://edhrec.com/commanders/${edhrecSlug}`;
+            const rawName = String(card.name || '');
+            let img1 = safeHttpUrl(card.image_uris?.normal || (card.card_faces && card.card_faces[0].image_uris?.normal) || card.image1, 'card_back.webp', { allowRelative: true });
+            let rawImg2 = (card.card_faces && card.card_faces[1] && card.card_faces[1].image_uris?.normal) || card.image2 || null;
+            let img2 = rawImg2 ? safeHttpUrl(rawImg2, '', { allowRelative: true }) : null;
+            const edhrecSlug = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+            const edhrecLink = safeHttpUrl(`https://edhrec.com/commanders/${edhrecSlug}`, 'https://edhrec.com');
 
-            cardNameEl.textContent = safeName;
+            cardNameEl.textContent = rawName;
 
             let imageHtml = img2 
-                ? `<div class="scene" style="margin:0 auto;"><div class="card-3d" id="quickroll-card3d"><a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')" style="display:block;" class="card-face card-face-front"><img src="${sanitizeHTML(img1)}" class="commander-img" loading="lazy" style="max-height: 50vh;"></a><a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')" style="display:block;" class="card-face card-face-back"><img src="${sanitizeHTML(img2)}" class="commander-img" loading="lazy" style="max-height: 50vh;"></a></div></div><button class="flip-btn" style="margin: 10px auto;" onclick="window.flipCard3D('quickroll-card3d', event)">🔄 Flip Card</button>` 
-                : `<a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')"><img src="${sanitizeHTML(img1)}" class="commander-img" loading="lazy" style="max-height: 50vh; margin-bottom: 10px;"></a>`;
+                ? `<div class="scene" style="margin:0 auto;"><div class="card-3d" id="quickroll-card3d"><a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" class="card-face card-face-front quickroll-link" style="display:block;"><img src="${escapeHtml(img1)}" class="commander-img" loading="lazy" style="max-height: 50vh;"></a><a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" class="card-face card-face-back quickroll-link" style="display:block;"><img src="${escapeHtml(img2)}" class="commander-img" loading="lazy" style="max-height: 50vh;"></a></div></div><button type="button" id="quickRollFlipBtn" class="flip-btn" style="margin: 10px auto;">🔄 Flip Card</button>` 
+                : `<a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" class="quickroll-link"><img src="${escapeHtml(img1)}" class="commander-img" loading="lazy" style="max-height: 50vh; margin-bottom: 10px;"></a>`;
             
             cardImageContainer.innerHTML = imageHtml;
+            cardImageContainer.querySelectorAll('.quickroll-link').forEach((a) => {
+                a.addEventListener('click', () => playSound('sfx-click'));
+            });
+            const flipBtn = document.getElementById('quickRollFlipBtn');
+            if (flipBtn) {
+                flipBtn.onclick = (event) => window.flipCard3D('quickroll-card3d', event);
+            }
 
             buttonsEl.innerHTML = `
                 <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
@@ -240,7 +251,7 @@ export function initHubModule(utils, state, coreUi) {
     async function loadPreconData() {
         if (localPrecons && localPrecons.length > 0) return localPrecons;
         try {
-            const res = await fetch('./commander-precons.json?v=12.2');
+            const res = await fetch('./commander-precons.json?v=12.3');
             if (res.ok) {
                 localPrecons = await res.json();
                 return localPrecons;
@@ -322,13 +333,13 @@ export function initHubModule(utils, state, coreUi) {
             if (elapsedTime < animationDuration) {
                 const randomPrecon = precons[Math.floor(Math.random() * precons.length)];
 
-                deckNameEl.textContent = randomPrecon.name;
-                cardNameEl.textContent = sanitizeHTML(randomPrecon.commander);
-                setTagEl.textContent = `${randomPrecon.code.toUpperCase()} • ${randomPrecon.releaseDate?.slice(0,4) || ''}`;
+                deckNameEl.textContent = randomPrecon.name || '';
+                cardNameEl.textContent = randomPrecon.commander || '';
+                setTagEl.textContent = `${(randomPrecon.code || '').toUpperCase()} • ${randomPrecon.releaseDate?.slice(0,4) || ''}`;
 
                 const imgEl = cardImageContainer.querySelector('img');
                 if (imgEl && randomPrecon.image) {
-                    imgEl.src = sanitizeHTML(randomPrecon.image);
+                    imgEl.src = safeHttpUrl(randomPrecon.image, 'card_back.webp', { allowRelative: true });
                     imgEl.style.filter = 'blur(4px) brightness(1.2)';
                     setTimeout(() => { if (imgEl) imgEl.style.filter = 'none'; }, Math.max(20, interval - 20));
                 }
@@ -347,21 +358,23 @@ export function initHubModule(utils, state, coreUi) {
             modalContentEl.style.transform = 'scale(1.05)';
             setTimeout(() => modalContentEl.style.transform = 'scale(1)', 200);
 
-            deckNameEl.textContent = precon.name;
-            cardNameEl.textContent = sanitizeHTML(precon.commander);
-            setTagEl.textContent = `${precon.code.toUpperCase()} • ${precon.releaseDate}`;
+            deckNameEl.textContent = precon.name || '';
+            cardNameEl.textContent = precon.commander || '';
+            setTagEl.textContent = `${(precon.code || '').toUpperCase()} • ${precon.releaseDate || ''}`;
 
-            const edhrecSlug = precon.name.toLowerCase()
+            const edhrecSlug = String(precon.name || '').toLowerCase()
                 .replace(/['\u2019]/g, '')
                 .replace(/[^a-z0-9]+/g, '-')
                 .replace(/^-+|-+$/g, '');
-            const edhrecPreconUrl = `https://edhrec.com/precon/${edhrecSlug}`;
+            const edhrecPreconUrl = safeHttpUrl(`https://edhrec.com/precon/${edhrecSlug}`, 'https://edhrec.com');
+            const safePreconImg = safeHttpUrl(precon.image, 'card_back.webp', { allowRelative: true });
 
             cardImageContainer.innerHTML = `
-                <a href="${edhrecPreconUrl}" target="_blank" rel="noopener noreferrer" onclick="playSound('sfx-click')" style="display: inline-block; text-decoration: none;" title="Open ${sanitizeHTML(precon.name)} on EDHREC">
-                    <img src="${sanitizeHTML(precon.image)}" class="commander-img" loading="lazy" style="max-height: 42vh; border-radius: 12px; margin-bottom: 6px; box-shadow: 0 10px 25px rgba(0,0,0,0.6); transition: transform 0.2s ease; cursor: pointer;">
+                <a id="preconImgLink" href="${escapeHtml(edhrecPreconUrl)}" target="_blank" rel="noopener noreferrer" style="display: inline-block; text-decoration: none;" title="Open ${escapeHtml(precon.name)} on EDHREC">
+                    <img src="${escapeHtml(safePreconImg)}" class="commander-img" loading="lazy" style="max-height: 42vh; border-radius: 12px; margin-bottom: 6px; box-shadow: 0 10px 25px rgba(0,0,0,0.6); transition: transform 0.2s ease; cursor: pointer;">
                 </a>
             `;
+            document.getElementById('preconImgLink')?.addEventListener('click', () => playSound('sfx-click'));
 
             const colorBadgesFn = (typeof getColorBadges !== 'undefined' && getColorBadges) || utils?.getColorBadges || window.getColorBadges;
             if (colorBadgesFn && precon.colors) {
@@ -398,11 +411,11 @@ export function initHubModule(utils, state, coreUi) {
                     </button>
                 </div>
                 <div style="display: flex; gap: 8px; justify-content: center;">
-                    <a id="edhrecPreconBtn" href="${edhrecPreconUrl}" target="_blank" rel="noopener noreferrer" onclick="playSound('sfx-click')" class="select-btn" style="flex: 1.2; padding: 8px 10px; font-size: 0.82rem; text-decoration: none; text-align: center; display: inline-flex; align-items: center; justify-content: center; gap: 5px; background: #059669; border-color: #10b981;" title="View official decklist & upgrades on EDHREC">
+                    <a id="edhrecPreconBtn" href="${escapeHtml(edhrecPreconUrl)}" target="_blank" rel="noopener noreferrer" class="select-btn" style="flex: 1.2; padding: 8px 10px; font-size: 0.82rem; text-decoration: none; text-align: center; display: inline-flex; align-items: center; justify-content: center; gap: 5px; background: #059669; border-color: #10b981;" title="View official decklist & upgrades on EDHREC">
                         📈 EDHREC ↗
                     </a>
                     <button id="copyPreconDecklistBtn" class="select-btn" style="flex: 1; padding: 8px 10px; font-size: 0.82rem;" title="Copy exact decklist with card art & basic lands for Moxfield or Tabletop Simulator">
-                        📋 Copy (${precon.cardCount || 100})
+                        📋 Copy (${Number(precon.cardCount) || 100})
                     </button>
                 </div>
                 <div style="display: flex; gap: 8px; justify-content: center;">
@@ -418,13 +431,14 @@ export function initHubModule(utils, state, coreUi) {
                 </div>
             `;
             buttonsEl.style.display = 'flex';
+            document.getElementById('edhrecPreconBtn')?.addEventListener('click', () => playSound('sfx-click'));
 
             const open3D = () => {
                 playSound('sfx-click');
                 if (window.openCardInspector) {
                     window.openCardInspector(precon.scryfallId || precon.commander);
                 } else {
-                    window.open(`https://scryfall.com/search?q=${encodeURIComponent(precon.commander)}`, '_blank');
+                    window.open(`https://scryfall.com/search?q=${encodeURIComponent(precon.commander)}`, '_blank', 'noopener,noreferrer');
                 }
             };
 
@@ -507,127 +521,167 @@ export function initHubModule(utils, state, coreUi) {
         window.loadMyPlaygroups();
     };
 
+    const ROOM_CODE_RE = /^[A-Za-z0-9_-]{3,32}$/;
+
+    function renderEmptyPlaygroups(listEl) {
+        listEl.innerHTML = `
+            <div class="empty-state-box">
+                <div class="empty-state-icon" aria-hidden="true">
+                    <svg class="ui-icon ui-icon-lg"><use href="#ico-swords"></use></svg>
+                </div>
+                <h3 class="empty-state-title">No active playgroups</h3>
+                <p class="empty-state-desc">Host a new Commander Challenge room or enter a 4-letter code below to join your friends.</p>
+                <button type="button" class="select-btn" data-action="host-challenge">Host Challenge</button>
+            </div>
+        `;
+    }
+
+    const playgroupsListEl = document.getElementById('myPlaygroupsList');
+    if (playgroupsListEl) {
+        delegateEvent(playgroupsListEl, 'click', '[data-action]', (_event, target) => {
+            const action = target.dataset.action;
+            if (action === 'host-challenge') {
+                if (window.startCommanderChallenge) window.startCommanderChallenge();
+                else document.getElementById('createBtn')?.click();
+            } else if (action === 'retry-playgroups') {
+                window.loadMyPlaygroups();
+            }
+        });
+    }
+
     window.loadMyPlaygroups = async () => {
         const container = document.getElementById('myPlaygroupsContainer');
         const listEl = document.getElementById('myPlaygroupsList');
-        if (!container || !listEl || !state.currentPlayerId) return;
+        if (!container || !listEl) return;
+
+        const currentUid = auth.currentUser ? auth.currentUser.uid : null;
+        const sideBadge = document.getElementById('cdSidebarRoomBadge');
+        if (!currentUid) {
+            renderEmptyPlaygroups(listEl);
+            container.style.display = '';
+            if (sideBadge) sideBadge.style.display = 'none';
+            return;
+        }
 
         listEl.setAttribute('aria-busy', 'true');
         listEl.innerHTML = '<div class="skeleton-stack"><div class="skeleton-card"><div class="skeleton-line w-40"></div><div class="skeleton-line w-65"></div></div></div>';
-        container.style.display = 'block';
+        container.style.display = '';
 
         try {
-            const snap = await get(ref(db, 'rooms'));
-            const rooms = snap.val() || {};
-            const activeRooms = [];
+            let roomSummaries = [];
+            let usedFallback = false;
 
-            let joinedRoomsList = [];
             try {
-                joinedRoomsList = JSON.parse(localStorage.getItem('joinedRooms') || '[]');
-            } catch(e) {}
-            const currentSavedRoom = localStorage.getItem('roomCode') || state.currentRoom;
-            const currentName = (state.currentPlayerName || localStorage.getItem('playerName') || '').trim().toLowerCase();
-            const currentUid = auth.currentUser ? auth.currentUser.uid : null;
+                const getMyRoomsFn = httpsCallable(functions, 'getMyRooms');
+                const res = await getMyRoomsFn();
+                const rawList = Array.isArray(res?.data?.rooms)
+                    ? res.data.rooms
+                    : (Array.isArray(res?.data) ? res.data : []);
+                roomSummaries = rawList.filter(r => r && ROOM_CODE_RE.test(r.code || r.roomId || ''));
+            } catch (callableErr) {
+                usedFallback = true;
+                console.warn("getMyRooms callable unavailable, falling back to per-room joinedRooms:", callableErr);
+            }
 
-            Object.entries(rooms).forEach(([code, data]) => {
-                if (!data.settings || !data.players) return; // Skip ghost rooms
-                let matched = false;
+            if (usedFallback) {
+                const candidateCodes = new Set();
+                try {
+                    const joinedSnap = await get(ref(db, `users/${currentUid}/joinedRooms`));
+                    if (joinedSnap.exists()) {
+                        const joinedMap = joinedSnap.val() || {};
+                        Object.entries(joinedMap).forEach(([c, v]) => {
+                            if (v && ROOM_CODE_RE.test(c)) candidateCodes.add(c);
+                        });
+                    }
+                } catch (_) {}
 
-                // 1. Direct Player ID match
-                if (data.players[state.currentPlayerId]) {
-                    matched = true;
-                }
-                // 2. Logged in UID match
-                else if (currentUid && Object.entries(data.players).some(([id, p]) => id === currentUid || p.uid === currentUid)) {
-                    matched = true;
-                }
-                // 3. Saved room in local joined history or current room
-                else if (joinedRoomsList.includes(code) || currentSavedRoom === code) {
-                    matched = true;
-                }
-                // 4. Name match in active playgroup
-                else if (currentName && currentName !== 'player' && Object.values(data.players).some(p => p.name && p.name.trim().toLowerCase() === currentName)) {
-                    matched = true;
-                }
+                const savedRoom = localStorage.getItem('roomCode') || state.currentRoom;
+                if (savedRoom && ROOM_CODE_RE.test(savedRoom)) candidateCodes.add(savedRoom);
 
-                if (matched) activeRooms.push({ code, data });
-            });
+                const roomSnaps = await Promise.all(Array.from(candidateCodes).slice(0, 25).map(async (code) => {
+                    try {
+                        const snap = await get(ref(db, `rooms/${code}`));
+                        if (!snap.exists()) return null;
+                        const data = snap.val();
+                        if (!data?.settings || !data?.players) return null;
+                        const isMember = data.hostUid === currentUid ||
+                            data.memberUids?.[currentUid] === true ||
+                            Boolean(data.players[currentUid]) ||
+                            Object.values(data.players).some(p => p && p.uid === currentUid);
+                        if (!isMember) return null;
+                        const myEntry = data.players[currentUid]
+                            ? [currentUid, data.players[currentUid]]
+                            : Object.entries(data.players).find(([, p]) => p && p.uid === currentUid);
+                        const hostPlayer = Object.values(data.players).find(p => p && (p.uid === data.hostUid || p.isHost));
+                        return {
+                            code,
+                            createdAt: getRoomCreationTime(data) || 0,
+                            status: data.settings?.status || 'waiting',
+                            playerCount: Object.keys(data.players).length,
+                            hostName: hostPlayer?.name || 'Unknown',
+                            isHost: data.hostUid === currentUid,
+                            myPlayerId: myEntry ? myEntry[0] : currentUid
+                        };
+                    } catch (_) {
+                        return null;
+                    }
+                }));
+
+                roomSummaries = roomSnaps.filter(Boolean);
+            }
 
             listEl.removeAttribute('aria-busy');
-            if (activeRooms.length === 0) {
-                listEl.innerHTML = `
-                    <div class="empty-state-box">
-                        <div class="empty-state-icon" aria-hidden="true">
-                            <svg class="ui-icon ui-icon-lg"><use href="#ico-swords"></use></svg>
-                        </div>
-                        <h3 class="empty-state-title">No active playgroups</h3>
-                        <p class="empty-state-desc">Host a new Commander Challenge room or enter a 4-letter code below to join your friends.</p>
-                        <button type="button" class="select-btn" onclick="window.startCommanderChallenge ? window.startCommanderChallenge() : document.getElementById('createBtn')?.click()">Host Challenge</button>
-                    </div>
-                `;
-                container.style.display = 'block';
+            if (roomSummaries.length === 0) {
+                renderEmptyPlaygroups(listEl);
+                container.style.display = '';
+                if (sideBadge) sideBadge.style.display = 'none';
                 return;
             }
 
-            activeRooms.sort((a, b) => {
-                const tA = getRoomCreationTime(a.data) || 0;
-                const tB = getRoomCreationTime(b.data) || 0;
-                return tB - tA;
-            });
+            if (sideBadge) {
+                sideBadge.textContent = String(roomSummaries.length);
+                sideBadge.style.display = 'inline-block';
+            }
+
+            roomSummaries.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
             listEl.innerHTML = '';
             const renderedCodes = new Set();
-            activeRooms.forEach(room => {
-                if (renderedCodes.has(room.code)) return;
-                renderedCodes.add(room.code);
-                
-                const hostName = Object.values(room.data.players).find(p => p.isHost)?.name || "Unknown";
-                const playerCount = Object.keys(room.data.players || {}).length;
-                const status = room.data.settings?.status === 'rolling' ? 'Drafting' : 'Waiting';
+            roomSummaries.forEach(room => {
+                const code = room.code || room.roomId;
+                if (!code || renderedCodes.has(code)) return;
+                renderedCodes.add(code);
+
+                const hostName = room.hostName || "Unknown";
+                const playerCount = Number(room.playerCount) || 0;
+                const status = room.status === 'rolling' ? 'Drafting' : 'Waiting';
                 const statusColor = status === 'Drafting' ? 'var(--reroll)' : '#2ecc71';
-                
+
                 const btn = document.createElement('div');
                 btn.className = 'playgroup-rejoin-card';
-                
+
                 btn.innerHTML = `
                     <div class="playgroup-card-left">
-                        <span class="playgroup-card-code">${room.code}</span>
+                        <span class="playgroup-card-code">${escapeHtml(code)}</span>
                         <span class="playgroup-card-players"><svg class="ui-icon" aria-hidden="true"><use href="#ico-users"></use></svg> ${playerCount}/6 Players</span>
                     </div>
                     <div class="playgroup-card-right">
-                        <div class="playgroup-card-host">Host: <span>${sanitizeHTML(hostName)}</span></div>
+                        <div class="playgroup-card-host">Host: <span>${escapeHtml(hostName)}</span></div>
                         <div class="playgroup-card-status" style="color:${statusColor}; border-color:${statusColor};">${status}</div>
                     </div>
                 `;
-                
+
                 btn.onclick = () => {
                     playSound('sfx-click');
-                    
-                    // Cross-device sync check
-                    if (!room.data.players[state.currentPlayerId] && auth.currentUser && !auth.currentUser.isAnonymous) {
-                        const linkedId = Object.keys(room.data.players).find(id => id === auth.currentUser.uid || room.data.players[id].uid === auth.currentUser.uid);
-                        if (linkedId) {
-                            const codeInput = document.getElementById('roomCodeInput');
-                            const nameInput = document.getElementById('playerNameInput');
-                            if (codeInput && nameInput) { codeInput.value = room.code; nameInput.value = room.data.players[linkedId].name; document.getElementById('joinBtn').click(); }
-                            return;
-                        }
+                    state.currentRoom = code;
+                    localStorage.setItem('roomCode', code);
+                    state.isHost = room.isHost === true;
+                    const resolvedPlayerId = room.myPlayerId || currentUid;
+                    if (resolvedPlayerId) {
+                        state.currentPlayerId = resolvedPlayerId;
+                        localStorage.setItem('playerId', resolvedPlayerId);
                     }
-                    // Fast transition using existing ID
-                    state.currentRoom = room.code; localStorage.setItem('roomCode', room.code);
-                    const meEntry = room.data.players[state.currentPlayerId]
-                        ? [state.currentPlayerId, room.data.players[state.currentPlayerId]]
-                        : Object.entries(room.data.players).find(([, p]) => p && p.uid && p.uid === auth.currentUser?.uid);
-                    if (meEntry) {
-                        const [matchedId, me] = meEntry;
-                        state.currentPlayerId = matchedId;
-                        localStorage.setItem('playerId', matchedId);
-                        state.currentPlayerName = me.name;
-                        state.isHost = me.isHost === true;
-                        localStorage.setItem('playerName', me.name);
-                        localStorage.setItem('isHost', state.isHost ? 'true' : 'false');
-                    }
-                    room.data.settings?.status === 'rolling' ? initDashboard() : initLobby();
+                    room.status === 'rolling' ? initDashboard() : initLobby();
                 };
                 listEl.appendChild(btn);
             });
@@ -641,7 +695,7 @@ export function initHubModule(utils, state, coreUi) {
                     </div>
                     <h3 class="error-state-title">Couldn't load playgroups</h3>
                     <p class="error-state-desc">We couldn't reach the room server. Check your connection and try again.</p>
-                    <button type="button" class="secondary-btn" onclick="window.loadMyPlaygroups()">Retry</button>
+                    <button type="button" class="secondary-btn" data-action="retry-playgroups">Retry</button>
                 </div>
             `;
         }

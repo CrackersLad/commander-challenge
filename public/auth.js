@@ -1,10 +1,39 @@
-import { app, db, auth, googleProvider, discordProvider } from './firebase-setup.js?v=12.2';
+import { app, db, auth, functions, googleProvider, discordProvider } from './firebase-setup.js?v=12.3';
 import { ref, get, update, onValue } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
+import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 import { signInWithPopup, signOut, onAuthStateChanged, signInAnonymously, linkWithPopup, signInWithCredential, GoogleAuthProvider, OAuthProvider, linkWithCredential, signInWithRedirect, linkWithRedirect, getRedirectResult } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
 import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-messaging.js";
+import { safeHttpUrl, clearAuthSessionStorage } from './security-utils.js?v=12.3';
 
 export function initAuthModule(utils, state) {
     const { playSound, showToast } = utils;
+    let lastTrackedUid = null;
+    try {
+        lastTrackedUid = localStorage.getItem('mtg_auth_uid') || null;
+    } catch (_) {}
+
+    function resetSessionForAccountSwitch(nextUid = null) {
+        if (typeof state.activeUserProfileListener === 'function') {
+            try { state.activeUserProfileListener(); } catch (_) {}
+            state.activeUserProfileListener = null;
+        }
+        if (typeof state.activeRoomListener === 'function') {
+            try { state.activeRoomListener(); } catch (_) {}
+            state.activeRoomListener = null;
+        }
+        if (typeof state.activePlayerListener === 'function') {
+            try { state.activePlayerListener(); } catch (_) {}
+            state.activePlayerListener = null;
+        }
+
+        clearAuthSessionStorage();
+        state.currentRoom = null;
+        state.isHost = false;
+        state.currentPlayerName = '';
+        state.currentPlayerAvatar = null;
+        state.currentPlayerId = nextUid || null;
+        lastTrackedUid = nextUid || null;
+    }
 
     getRedirectResult(auth).then(async (result) => {
         if (result && result.user) {
@@ -15,6 +44,7 @@ export function initAuthModule(utils, state) {
             try {
                 const credential = OAuthProvider.credentialFromError(error);
                 if (credential) {
+                    resetSessionForAccountSwitch(null);
                     await signInWithCredential(auth, credential);
                     showToast("Logged into existing account.", false, 3000, true);
                 }
@@ -28,6 +58,18 @@ export function initAuthModule(utils, state) {
 
     onAuthStateChanged(auth, async (user) => {
         try {
+            let prevUid = lastTrackedUid;
+            if (!prevUid) {
+                try { prevUid = localStorage.getItem('mtg_auth_uid'); } catch (_) {}
+            }
+            if (user && prevUid && prevUid !== user.uid) {
+                resetSessionForAccountSwitch(user.uid);
+            }
+            if (user && user.uid) {
+                lastTrackedUid = user.uid;
+                try { localStorage.setItem('mtg_auth_uid', user.uid); } catch (_) {}
+            }
+
             window.currentUser = user;
             if (user && !user.isAnonymous) {
                 await handleAuthenticatedUser(user);
@@ -60,6 +102,8 @@ export function initAuthModule(utils, state) {
         const cachedName = localStorage.getItem('playerName');
         if (cachedName) bestName = cachedName;
 
+        bestAvatar = safeHttpUrl(bestAvatar, '') || null;
+
         const isDiscord = !!discordData;
         const providerStr = isDiscord ? 'Discord' : (googleData ? 'Google' : 'Unknown');
 
@@ -72,40 +116,87 @@ export function initAuthModule(utils, state) {
             localStorage.setItem('guestName', state.currentPlayerName);
         }
 
-        // CRITICAL FIX: Run cross-device recovery BEFORE syncing identity to Firebase
-        // This prevents the new mobile ID from overwriting the database before we can adopt the web ID!
-        // Cross-device room recovery: Find all active rooms this user is in and add them to local storage
+        // Cross-device room recovery via getMyRooms callable + per-room joinedRooms fallback
         try {
-            const snap = await get(ref(db, 'rooms'));
-            if (snap.exists()) {
-                const allRooms = snap.val();
-                let joined = JSON.parse(localStorage.getItem('joinedRooms') || '[]');
-                let foundNew = false;
-                let validPlayerIds = [];
-                
-                Object.entries(allRooms).forEach(([code, rData]) => {
-                    if (!rData.settings) return; // Skip ghost rooms
-                    if (rData.players) {
-                        const matchedEntry = Object.entries(rData.players).find(([pId, p]) => p.uid === user.uid);
-                        if (matchedEntry) {
-                            validPlayerIds.push(matchedEntry[0]);
-                            if (!joined.includes(code)) { joined.push(code); foundNew = true; }
-                        }
+            let joined = [];
+            try {
+                joined = JSON.parse(localStorage.getItem('joinedRooms') || '[]');
+                if (!Array.isArray(joined)) joined = [];
+            } catch (_) {
+                joined = [];
+            }
+
+            let foundNew = false;
+            const validPlayerIds = [];
+
+            try {
+                const getMyRoomsFn = httpsCallable(functions, 'getMyRooms');
+                const res = await getMyRoomsFn();
+                const roomSummaries = Array.isArray(res?.data)
+                    ? res.data
+                    : (Array.isArray(res?.data?.rooms) ? res.data.rooms : []);
+
+                roomSummaries.forEach((r) => {
+                    const code = r?.roomId || r?.code || r?.id;
+                    if (!code) return;
+                    if (!joined.includes(code)) {
+                        joined.push(code);
+                        foundNew = true;
+                    }
+                    const pid = r?.playerId || r?.myPlayerId || (r?.players?.[user.uid] ? user.uid : null);
+                    if (pid) {
+                        validPlayerIds.push(pid);
+                    } else if (r?.players && typeof r.players === 'object') {
+                        const matched = Object.entries(r.players).find(([, p]) => p && p.uid === user.uid);
+                        if (matched) validPlayerIds.push(matched[0]);
                     }
                 });
-                
-                if (validPlayerIds.length > 0 && !validPlayerIds.includes(state.currentPlayerId)) {
-                    localStorage.setItem('playerId', validPlayerIds[0]);
-                    state.currentPlayerId = validPlayerIds[0];
-                    localStorage.setItem('joinedRooms', JSON.stringify(joined));
-                    if (document.getElementById('view-landing')?.classList.contains('active') && window.loadMyPlaygroups) {
-                        window.loadMyPlaygroups();
+            } catch (callableErr) {
+                console.warn("getMyRooms callable unavailable, falling back to joinedRooms:", callableErr);
+            }
+
+            if (validPlayerIds.length === 0) {
+                try {
+                    const joinedSnap = await get(ref(db, `users/${user.uid}/joinedRooms`));
+                    if (joinedSnap.exists()) {
+                        const joinedMap = joinedSnap.val() || {};
+                        const codes = Object.keys(joinedMap).filter(c => joinedMap[c]);
+                        for (const code of codes) {
+                            try {
+                                const rSnap = await get(ref(db, `rooms/${code}`));
+                                if (!rSnap.exists()) continue;
+                                const rData = rSnap.val();
+                                if (!rData?.settings) continue;
+                                if (rData.players) {
+                                    const matchedEntry = Object.entries(rData.players).find(([pId, p]) => p?.uid === user.uid || pId === user.uid);
+                                    if (matchedEntry) {
+                                        validPlayerIds.push(matchedEntry[0]);
+                                        if (!joined.includes(code)) {
+                                            joined.push(code);
+                                            foundNew = true;
+                                        }
+                                    }
+                                }
+                            } catch (_) {
+                                // Ignore PERMISSION_DENIED on departed/deleted rooms
+                            }
+                        }
                     }
-                } else if (foundNew) {
-                    localStorage.setItem('joinedRooms', JSON.stringify(joined));
-                    if (document.getElementById('view-landing')?.classList.contains('active') && window.loadMyPlaygroups) {
-                        window.loadMyPlaygroups();
-                    }
+                } catch (_) {}
+            }
+
+            if (validPlayerIds.length > 0 && !validPlayerIds.includes(state.currentPlayerId)) {
+                const preferredPid = validPlayerIds.includes(user.uid) ? user.uid : validPlayerIds[0];
+                localStorage.setItem('playerId', preferredPid);
+                state.currentPlayerId = preferredPid;
+                localStorage.setItem('joinedRooms', JSON.stringify(joined));
+                if (document.getElementById('view-landing')?.classList.contains('active')) {
+                    window.loadMyPlaygroups?.();
+                }
+            } else if (foundNew) {
+                localStorage.setItem('joinedRooms', JSON.stringify(joined));
+                if (document.getElementById('view-landing')?.classList.contains('active')) {
+                    window.loadMyPlaygroups?.();
                 }
             }
         } catch (e) { console.warn("Failed to recover cross-device rooms:", e); }
@@ -115,7 +206,7 @@ export function initAuthModule(utils, state) {
     }
 
     async function handleGuestUser(user) {
-        if (state.activeUserProfileListener) {
+        if (typeof state.activeUserProfileListener === 'function') {
             state.activeUserProfileListener();
             state.activeUserProfileListener = null;
         }
@@ -133,11 +224,9 @@ export function initAuthModule(utils, state) {
 
         if (window.isExplicitSignOut) {
             window.isExplicitSignOut = false;
-            await syncRoomsWithIdentity(savedGuestName, null, null);
-        } else {
-            if (document.getElementById('view-landing').classList.contains('active')) {
-                window.loadMyPlaygroups();
-            }
+        }
+        if (document.getElementById('view-landing')?.classList.contains('active')) {
+            window.loadMyPlaygroups?.();
         }
 
         if (!user) {
@@ -154,6 +243,7 @@ export function initAuthModule(utils, state) {
         const globalAvatar = document.getElementById('globalAvatar');
         const authAvatar = document.getElementById('authAvatar');
         const providerLabel = document.getElementById('authProviderName');
+        const safeAvatar = safeHttpUrl(avatar, '');
 
         if (isLoggedIn) {
             if (loggedOutUI) loggedOutUI.style.display = 'none';
@@ -161,14 +251,14 @@ export function initAuthModule(utils, state) {
             if (providerLabel) providerLabel.innerText = provider;
             if (globalAccountName) globalAccountName.innerText = name;
 
-            if (avatar) {
-                if (authAvatar) { authAvatar.src = avatar; authAvatar.style.display = 'block'; }
-                if (globalAvatar) { globalAvatar.src = avatar; globalAvatar.style.display = 'block'; }
-                state.currentPlayerAvatar = avatar;
-                localStorage.setItem('playerAvatar', avatar);
+            if (safeAvatar) {
+                if (authAvatar) { authAvatar.src = safeAvatar; authAvatar.style.display = 'block'; }
+                if (globalAvatar) { globalAvatar.src = safeAvatar; globalAvatar.style.display = 'block'; }
+                state.currentPlayerAvatar = safeAvatar;
+                localStorage.setItem('playerAvatar', safeAvatar);
             } else {
-                if (authAvatar) authAvatar.style.display = 'none';
-                if (globalAvatar) globalAvatar.style.display = 'none';
+                if (authAvatar) { authAvatar.removeAttribute('src'); authAvatar.style.display = 'none'; }
+                if (globalAvatar) { globalAvatar.removeAttribute('src'); globalAvatar.style.display = 'none'; }
                 state.currentPlayerAvatar = null;
                 localStorage.removeItem('playerAvatar');
             }
@@ -176,7 +266,8 @@ export function initAuthModule(utils, state) {
             if (loggedOutUI) loggedOutUI.style.display = 'block';
             if (loggedInUI) loggedInUI.style.display = 'none';
             if (globalAccountName) globalAccountName.innerText = name || "Guest";
-            if (globalAvatar) globalAvatar.style.display = 'none';
+            if (globalAvatar) { globalAvatar.removeAttribute('src'); globalAvatar.style.display = 'none'; }
+            if (authAvatar) { authAvatar.removeAttribute('src'); authAvatar.style.display = 'none'; }
             state.currentPlayerAvatar = null;
             localStorage.removeItem('playerAvatar');
         }
@@ -234,7 +325,8 @@ export function initAuthModule(utils, state) {
             state.activeUserProfileListener();
             state.activeUserProfileListener = null;
         }
-        
+        const safeAvatar = safeHttpUrl(bestAvatar, '') || null;
+
         state.activeUserProfileListener = onValue(ref(db, `users/${uid}/profile`), async (snap) => {
             const profile = snap.val() || {};
             const finalName = profile.nickname || fallbackName || "Player";
@@ -247,16 +339,16 @@ export function initAuthModule(utils, state) {
             }
 
             const winHistory = profile.winHistory || [];
-            updateAccountUI(finalName, bestAvatar, wins, winHistory);
+            updateAccountUI(finalName, safeAvatar, wins, winHistory);
             
             if (state.currentPlayerId && auth.currentUser && auth.currentUser.uid === uid) {
                 state.currentPlayerName = finalName;
-                state.currentPlayerAvatar = bestAvatar;
+                state.currentPlayerAvatar = safeAvatar;
                 localStorage.setItem('playerName', finalName);
                 if (document.getElementById('playerNameInput') && !document.getElementById('playerNameInput').value.trim()) {
                     document.getElementById('playerNameInput').value = finalName;
                 }
-                await syncNameToCurrentRoom(finalName, bestAvatar);
+                await syncNameToCurrentRoom(finalName, safeAvatar);
             }
 
             if (document.getElementById('view-landing')?.classList.contains('active') && window.loadMyPlaygroups) {
@@ -275,8 +367,8 @@ export function initAuthModule(utils, state) {
         try {
             const pRef = ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`);
             const pSnap = await get(pRef);
-            if (pSnap.exists()) {
-                await update(pRef, { name: newName, avatar: bestAvatar || null });
+            if (pSnap.exists() && pSnap.val()?.uid === auth.currentUser?.uid) {
+                await update(pRef, { name: newName, avatar: safeHttpUrl(bestAvatar, '') || null });
             }
         } catch (e) {
             console.error("Room sync error:", e);
@@ -290,6 +382,9 @@ export function initAuthModule(utils, state) {
             if (user && user.isAnonymous) {
                 await linkWithPopup(user, provider);
                 showToast("Account linked! Your stats are saved.", false, 3000, true);
+                if (auth.currentUser && !auth.currentUser.isAnonymous) {
+                    await handleAuthenticatedUser(auth.currentUser);
+                }
             } else {
                 await signInWithPopup(auth, provider);
             }
@@ -301,6 +396,7 @@ export function initAuthModule(utils, state) {
                         : OAuthProvider.credentialFromError(e);
                     
                     if (credential) {
+                        resetSessionForAccountSwitch(null);
                         await signInWithCredential(auth, credential);
                         showToast("Logged into existing account.", false, 3000, true);
                     } else {
@@ -335,7 +431,7 @@ export function initAuthModule(utils, state) {
                 const newName = nickInput.value.trim();
                 if (!newName) return showToast("Display name cannot be empty.", true);
                 
-                if (state.currentPlayerId && auth.currentUser && !auth.currentUser.isAnonymous) {
+                if (auth.currentUser && !auth.currentUser.isAnonymous) {
                     saveNickBtn.innerText = "Saving...";
                     saveNickBtn.disabled = true;
                     try {
@@ -371,6 +467,7 @@ export function initAuthModule(utils, state) {
             try {
                 playSound('sfx-click');
                 window.isExplicitSignOut = true;
+                resetSessionForAccountSwitch(null);
                 await signOut(auth);
                 window.currentUser = null;
                 if (typeof window.onUnifiedAuthStateChanged === 'function') {

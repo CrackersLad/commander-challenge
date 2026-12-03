@@ -66,8 +66,8 @@ export function downloadIcsFile(meetup, roomCode) {
 }
 
 export async function testDiscordWebhook(webhookUrl, roomCode) {
-    if (!webhookUrl || !webhookUrl.startsWith('https://discord.com/api/webhooks/')) {
-        throw new Error('Invalid Discord Webhook URL. Must start with https://discord.com/api/webhooks/');
+    if (typeof webhookUrl !== 'string' || !/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+$/.test(webhookUrl.trim())) {
+        throw new Error('Invalid Discord Webhook URL. Must be a valid https://discord.com/api/webhooks/ URL');
     }
 
     const payload = {
@@ -88,7 +88,7 @@ export async function testDiscordWebhook(webhookUrl, roomCode) {
         ]
     };
 
-    const res = await fetch(webhookUrl, {
+    const res = await fetch(webhookUrl.trim(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)

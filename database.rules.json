@@ -7,57 +7,468 @@
       ".read": true,
       ".write": false
     },
+
     "stats": {
       ".read": true,
       ".write": false
     },
+
     "short_links": {
-      ".read": true,
+      ".read": false,
+      ".write": false,
+      ".indexOn": ["createdAt"]
+    },
+
+    "cached_collections": {
+      ".read": false,
       ".write": false
     },
-    
+
     "admins": {
       ".read": false,
       ".write": false
     },
 
-    "users": {
-      "$uid": {
-        ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && auth.uid === $uid"
-      }
-    },
-
-    "webhooks": {
-      "$roomId": {
-        ".read": false,
-        ".write": "newData.val() == null || (newData.child('url').val().matches(/^https:\\/\\/discord\\.com\\/api\\/webhooks\\//) && newData.child('url').val().length < 200)"
-      }
-    },
-    "hall_of_fame": {
-      ".read": true,
-      ".write": false,
-      "$entryId": {
-        ".write": "auth != null && (!data.exists() || newData.exists())"
-      }
-    },
-    "rooms": {
-      ".read": true,
-      ".write": false,
-      "$roomId": {
-        ".write": "auth != null && $roomId.length >= 3 && $roomId.length <= 32"
-      }
-    },
-    "booster_drafts": {
-      ".read": true,
-      ".write": false,
-      "$draftId": {
-        ".write": "auth != null && $draftId.length >= 3 && $draftId.length <= 48"
-      }
-    },
     "feedback": {
       ".read": false,
       ".write": false
+    },
+
+    "webhooks": {
+      ".read": false,
+      ".write": false,
+      "$roomId": {
+        ".read": false,
+        ".write": false
+      }
+    },
+
+    "hall_of_fame": {
+      ".read": true,
+      ".write": false,
+      "records": {
+        ".write": false,
+        ".indexOn": ["date"]
+      }
+    },
+
+    "users": {
+      ".read": false,
+      ".write": false,
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": false,
+
+        "stats": {
+          ".write": false
+        },
+        "wins": {
+          ".write": false
+        },
+
+        "profile": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren()",
+          "nickname": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64"
+          },
+          "provider": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 32"
+          },
+          "avatar": {
+            ".validate": "newData.isString() && newData.val().length <= 512"
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+
+        "collectionPrefs": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren()",
+          "collectionId": {
+            ".validate": "newData.isString() && newData.val().length <= 64"
+          },
+          "deckIds": {
+            ".validate": "newData.isString() && newData.val().length <= 4096"
+          },
+          "deckNames": {
+            "$deckId": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            }
+          },
+          "customDecks": {
+            "$idx": {
+              ".validate": "newData.hasChildren(['id', 'name'])",
+              "id": { ".validate": "newData.isString() && newData.val().length <= 64" },
+              "name": { ".validate": "newData.isString() && newData.val().length <= 200" },
+              "text": { ".validate": "newData.isString() && newData.val().length <= 20000" }
+            }
+          },
+          "savedCollection": {
+            ".validate": "newData.hasChildren(['sourceType', 'updatedAt'])",
+            "sourceType": { ".validate": "newData.isString() && (newData.val() === 'csv' || newData.val() === 'archidekt')" },
+            "fileName": { ".validate": "newData.isString() && newData.val().length <= 256" },
+            "collectionId": { ".validate": "newData.isString() && newData.val().length <= 64" },
+            "collectionName": { ".validate": "newData.isString() && newData.val().length <= 200" },
+            "cardCount": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 200000" },
+            "updatedAt": { ".validate": "newData.isNumber()" },
+            "$other": { ".validate": false }
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+
+        "tradeBinder": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren()",
+          "haves": {
+            "$idx": {
+              ".validate": "newData.hasChildren(['name'])",
+              "name": { ".validate": "newData.isString() && newData.val().length <= 200" }
+            }
+          },
+          "wants": {
+            "$idx": {
+              ".validate": "newData.hasChildren(['name'])",
+              "name": { ".validate": "newData.isString() && newData.val().length <= 200" }
+            }
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+
+        "fcmTokens": {
+          ".write": "auth != null && auth.uid === $uid",
+          "$token": {
+            ".validate": "$token.length >= 20 && $token.length <= 512 && newData.isString() && newData.val().length >= 1 && newData.val().length <= 32"
+          }
+        },
+
+        "joinedRooms": {
+          ".write": "auth != null && auth.uid === $uid",
+          "$roomId": {
+            ".validate": "$roomId.matches(/^[A-Za-z0-9_-]{3,32}$/) && newData.isBoolean() && newData.val() === true"
+          }
+        },
+
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+
+    "rooms": {
+      ".read": false,
+      ".write": false,
+      ".indexOn": ["createdAt"],
+      "$roomId": {
+        ".read": "auth != null && (data.child('hostUid').val() === auth.uid || data.child('memberUids').child(auth.uid).val() === true)",
+        ".write": "auth != null && $roomId.matches(/^[A-Za-z0-9_-]{3,32}$/) && ((!data.exists() && newData.exists() && newData.child('hostUid').val() === auth.uid && newData.child('memberUids').child(auth.uid).val() === true && newData.hasChild('settings') && !newData.hasChild('history') && !newData.hasChild('pings') && !newData.hasChild('secretPicks')) || (data.exists() && !newData.exists() && data.child('hostUid').val() === auth.uid))",
+
+        "hostUid": {
+          ".write": false,
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128 && ((!data.exists() && newData.val() === auth.uid) || (data.exists() && newData.val() === data.val()))"
+        },
+
+        "createdAt": {
+          ".write": false,
+          ".validate": "newData.isNumber() && (!data.exists() || newData.val() === data.val())"
+        },
+
+        "memberUids": {
+          "$uid": {
+            ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() === auth.uid || ($uid === auth.uid && !newData.exists()))",
+            ".validate": "$uid.length >= 1 && $uid.length <= 128 && newData.isBoolean() && newData.val() === true"
+          }
+        },
+
+        "settings": {
+          ".write": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() === auth.uid",
+          ".validate": "newData.hasChildren(['status'])",
+          "status": { ".validate": "newData.isString() && (newData.val() === 'waiting' || newData.val() === 'rolling')" },
+          "draftMode": { ".validate": "newData.isString() && newData.val().length <= 32" },
+          "draftFormat": { ".validate": "newData.isString() && newData.val().length <= 32" },
+          "draftSet": { ".validate": "newData.isString() && newData.val().length <= 16" },
+          "draftSetName": { ".validate": "newData.isString() && newData.val().length <= 128" },
+          "packsPerPlayer": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 12" },
+          "packSize": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 30" },
+          "currency": { ".validate": "newData.isString() && (newData.val() === 'eur' || newData.val() === 'usd')" },
+          "budget": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
+          "deckBudget": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
+          "includeCmdr": { ".validate": "newData.isBoolean()" },
+          "minRank": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
+          "maxRank": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
+          "noPartner": { ".validate": "newData.isBoolean()" },
+          "numOptions": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 10" },
+          "snakePoolSize": { ".validate": "newData.isNumber() && newData.val() >= 2 && newData.val() <= 50" },
+          "maxRerolls": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 20" },
+          "selectionMode": { ".validate": "newData.isString() && (newData.val() === 'both' || newData.val() === 'random' || newData.val() === 'manual')" },
+          "blindDraft": { ".validate": "newData.isBoolean()" },
+          "revealed": { ".validate": "newData.isBoolean()" },
+          "maxBracket": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 5" },
+          "customBannedCards": { ".validate": "newData.isString() && newData.val().length <= 2000" },
+          "customAllowedCards": { ".validate": "newData.isString() && newData.val().length <= 2000" },
+          "createdAt": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        },
+
+        "meetup": {
+          ".write": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() === auth.uid",
+          ".validate": "newData.hasChildren(['date', 'format', 'prize'])",
+          "date": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64" },
+          "format": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 100" },
+          "prize": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 200" },
+          "location": { ".validate": "newData.isString() && newData.val().length <= 200" },
+          "cantMakeIt": {
+            "$uid": {
+              ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() === auth.uid || (($uid === auth.uid || root.child('rooms').child($roomId).child('players').child($uid).child('uid').val() === auth.uid) && root.child('rooms').child($roomId).child('memberUids').child(auth.uid).val() === true))",
+              ".validate": "newData.isBoolean()"
+            }
+          },
+          "$other": { ".validate": false }
+        },
+
+        "players": {
+          ".indexOn": ["uid"],
+          "$playerId": {
+            ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() === auth.uid || (newData.exists() && newData.child('uid').val() === auth.uid && root.child('rooms').child($roomId).child('memberUids').child(auth.uid).val() === true && (!data.exists() || data.child('uid').val() === auth.uid) && (!newData.child('isHost').exists() || newData.child('isHost').val() === false || root.child('rooms').child($roomId).child('hostUid').val() === auth.uid)) || (!newData.exists() && data.exists() && data.child('uid').val() === auth.uid))",
+            ".validate": "newData.hasChildren(['name', 'uid'])",
+            "uid": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128 && (!data.exists() || newData.val() === data.val())"
+            },
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64"
+            },
+            "isHost": {
+              ".validate": "newData.isBoolean() && (newData.val() === false || (newData.parent().child('uid').val() === auth.uid && newData.parent().parent().parent().child('hostUid').val() === auth.uid)) && (!data.exists() || newData.val() === data.val())"
+            },
+            "avatar": { ".validate": "newData.isString() && newData.val().length <= 512" },
+            "joinedAt": { ".validate": "newData.isNumber()" },
+            "online": { ".validate": "newData.isBoolean()" },
+            "rerollCount": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 50" },
+            "selected": { ".validate": "newData.isString() && newData.val().length <= 200" },
+            "image": { ".validate": "newData.isString() && newData.val().length <= 1024" },
+            "scryfall_uri": { ".validate": "newData.isString() && newData.val().length <= 512" },
+            "deck": { ".validate": "newData.isString() && newData.val().length <= 1024" },
+            "deckPrice": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000" },
+            "lockedDeckPrice": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000" },
+            "isLegal": { ".validate": "newData.isBoolean()" },
+            "deckSize": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 500" },
+            "deckSalt": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000" },
+            "deckBracket": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 5" },
+            "wotcBracket": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 5" },
+            "generated": {
+              ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() === auth.uid || data.parent().child('uid').val() === auth.uid || (root.child('rooms').child($roomId).child('memberUids').child(auth.uid).val() === true && root.child('rooms').child($roomId).child('activeDraft').exists()))",
+              ".validate": "newData.hasChildren()",
+              "$idx": {
+                ".validate": "$idx.matches(/^\\d{1,3}$/) && newData.hasChildren(['name']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 200"
+              }
+            }
+          }
+        },
+
+        "activeDraft": {
+          ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() === auth.uid || root.child('rooms').child($roomId).child('memberUids').child(auth.uid).val() === true)",
+          ".validate": "newData.hasChildren(['format'])",
+          "format": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 32" }
+        },
+
+        "secretPicks": {
+          ".read": false,
+          ".write": false,
+          ".validate": false
+        },
+
+        "history": {
+          ".write": false,
+          ".indexOn": ["date"]
+        },
+
+        "pings": {
+          ".write": false
+        },
+
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+
+    "room_secret_picks": {
+      ".read": false,
+      ".write": false,
+      "$roomId": {
+        ".read": false,
+        ".write": false,
+        ".validate": "$roomId.matches(/^[A-Za-z0-9_-]{3,32}$/)",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($roomId).child('memberUids').child(auth.uid).val() === true",
+          ".validate": "$uid.length >= 1 && $uid.length <= 128 && newData.hasChildren() && (newData.hasChild('selected') || newData.hasChild('commander')) && (!newData.child('selected').exists() || (newData.child('selected').isString() && newData.child('selected').val().length >= 1 && newData.child('selected').val().length <= 200)) && (!newData.child('commander').exists() || (newData.child('commander').isString() && newData.child('commander').val().length >= 1 && newData.child('commander').val().length <= 200))"
+        }
+      }
+    },
+
+    "booster_drafts": {
+      ".read": false,
+      ".write": false,
+      ".indexOn": ["createdAt"],
+      "$draftId": {
+        ".read": "auth != null && (data.child('hostId').val() === auth.uid || data.child('memberUids').child(auth.uid).val() === true)",
+        ".write": "auth != null && $draftId.matches(/^[A-Za-z0-9_-]{3,48}$/) && ((!data.exists() && newData.exists() && newData.child('hostId').val() === auth.uid && newData.child('memberUids').child(auth.uid).val() === true && newData.hasChildren(['code', 'format', 'status'])) || (data.exists() && data.child('hostId').val() === auth.uid))",
+
+        "hostId": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128 && ((!data.exists() && newData.val() === auth.uid) || (data.exists() && newData.val() === data.val()))"
+        },
+        "code": {
+          ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 48 && (!data.exists() || newData.val() === data.val())"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber() && (!data.exists() || newData.val() === data.val())"
+        },
+        "startedAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "completedAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "status": {
+          ".validate": "newData.isString() && (newData.val() === 'lobby' || newData.val() === 'drafting' || newData.val() === 'complete')"
+        },
+        "format": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 48"
+        },
+        "setCode": {
+          ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 16"
+        },
+        "setName": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128"
+        },
+        "packEdition": {
+          ".validate": "newData.isString() && (newData.val() === 'play' || newData.val() === 'draft' || newData.val() === 'collector')"
+        },
+        "packsPerPlayer": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 12"
+        },
+        "timerSeconds": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 600"
+        },
+
+        "currentRound": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true",
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 12"
+        },
+        "currentGridIndex": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true",
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 18"
+        },
+        "turnInGrid": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true",
+          ".validate": "newData.isNumber() && (newData.val() === 1 || newData.val() === 2)"
+        },
+        "activePlayerIndex": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true",
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 15"
+        },
+        "activePlayerId": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true",
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128"
+        },
+        "activeGrid": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true"
+        },
+        "remainingCards": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true"
+        },
+        "currentPileViewing": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true",
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 3"
+        },
+        "pile1": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true"
+        },
+        "pile2": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true"
+        },
+        "pile3": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true"
+        },
+        "pile4": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true"
+        },
+        "drawStack": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true"
+        },
+        "packNumber": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true",
+          ".validate": "newData.isNumber() && newData.val() >= 1"
+        },
+        "packOpenedBy": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true",
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "snakePickIndex": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true",
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "activeRochesterPack": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true"
+        },
+        "rochesterPacks": {
+          ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true"
+        },
+
+        "memberUids": {
+          "$uid": {
+            ".write": "auth != null && (root.child('booster_drafts').child($draftId).child('hostId').val() === auth.uid || ($uid === auth.uid && ((root.child('booster_drafts').child($draftId).child('status').val() === 'lobby' && newData.val() === true) || !newData.exists())))",
+            ".validate": "$uid.length >= 1 && $uid.length <= 128 && newData.isBoolean() && newData.val() === true && ((root.child('booster_drafts').child($draftId).child('hostId').val() === auth.uid) || ($uid === auth.uid && root.child('booster_drafts').child($draftId).child('status').val() === 'lobby') || (!data.parent().parent().exists() && $uid === auth.uid) || (data.exists() && newData.val() === data.val()))"
+          }
+        },
+
+        "players": {
+          "$playerId": {
+            ".write": "auth != null && (root.child('booster_drafts').child($draftId).child('hostId').val() === auth.uid || (root.child('booster_drafts').child($draftId).child('status').val() === 'lobby' && $playerId === auth.uid && newData.exists() && newData.child('id').val() === auth.uid && (!newData.child('isHost').exists() || newData.child('isHost').val() === false)))",
+            ".validate": "newData.hasChildren(['id', 'name', 'isHost'])",
+            "id": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128 && (!data.exists() || newData.val() === data.val())"
+            },
+            "uid": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128 && (!data.exists() || newData.val() === data.val())"
+            },
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64"
+            },
+            "isHost": {
+              ".validate": "newData.isBoolean() && (newData.val() === false || (newData.parent().child('id').val() === auth.uid && newData.parent().parent().parent().child('hostId').val() === auth.uid)) && (!data.exists() || newData.val() === data.val())"
+            },
+            "pool": {
+              ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true && $playerId === auth.uid && data.parent().exists()"
+            },
+            "currentPack": {
+              ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true && data.parent().exists()"
+            },
+            "hasPickedInRound": {
+              ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true && data.parent().exists()",
+              ".validate": "newData.isBoolean()"
+            },
+            "remainingPassedPack": {
+              ".write": "auth != null && root.child('booster_drafts').child($draftId).child('status').val() === 'drafting' && root.child('booster_drafts').child($draftId).child('memberUids').child(auth.uid).val() === true && data.parent().exists()"
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -1,11 +1,29 @@
-import { db, functions } from './firebase-setup.js?v=12.2';
-import { fetchDeckPriceLocal } from './deck-parser.js?v=12.2';
+import { db, auth, functions } from './firebase-setup.js?v=12.3';
+import { fetchDeckPriceLocal } from './deck-parser.js?v=12.3';
 import { ref, get, update, onValue } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.3';
 
 export function initPlayerViewModule(utils, state) {
-    const { playSound, showToast, showConfirm, sanitizeHTML, switchView, attachScrollListener, getArchives } = utils;
+    const { playSound, showToast, showConfirm, switchView, attachScrollListener, getArchives } = utils;
     let isSearchingManually = false;
+
+    async function saveCommanderSelection(pickPayload) {
+        const settingsSnap = await get(ref(db, `rooms/${state.currentRoom}/settings`));
+        const s = settingsSnap.val() || {};
+        if (s.blindDraft === true && s.revealed !== true) {
+            const submitBlindFn = httpsCallable(functions, 'submitBlindPick');
+            const res = await submitBlindFn({ roomId: state.currentRoom, pickData: pickPayload });
+            if (res?.data?.revealed) {
+                showToast("All commanders locked! Blind Draft revealed!", false, 3500, true);
+            } else {
+                showToast("Blind pick locked secretly! Waiting for other players.", false, 3500, true);
+            }
+            return { blind: true, revealed: Boolean(res?.data?.revealed) };
+        }
+        await update(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`), pickPayload);
+        return { blind: false, revealed: true };
+    }
 
     function debounce(func, wait) {
         let timeout;
@@ -15,7 +33,7 @@ export function initPlayerViewModule(utils, state) {
     function getColorBadges(colors) {
         if (!colors || colors.length === 0) return `<span class="mana-badge mana-C">C</span>`;
         return colors.map(c => {
-            const safeC = sanitizeHTML(c);
+            const safeC = escapeHtml(String(c || '').replace(/[^A-Za-z0-9]/g, ''));
             return `<span class="mana-badge mana-${safeC}">${safeC}</span>`;
         }).join('');
     }
@@ -71,7 +89,7 @@ export function initPlayerViewModule(utils, state) {
             }
             
             // Pack cracking animation
-            const { playBoosterPackReveal } = await import('./pack-animation.js?v=12.2');
+            const { playBoosterPackReveal } = await import('./pack-animation.js?v=12.3');
             playBoosterPackReveal(container, async () => {
                 await update(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`), { generated: list, rerollCount: 0 });
                 try { const logRollFn = httpsCallable(functions, 'logCommandersRolled'); logRollFn({ count: numOpts }); } catch(e) {}
@@ -114,7 +132,11 @@ export function initPlayerViewModule(utils, state) {
                 if (grid.style.display === 'none') {
                     grid.style.display = 'flex'; showBtn.innerText = "Hide Pool";
                     if (grid.innerHTML.trim() === "") {
-                        let gridHtml = ''; pool.forEach(c => { let img = c.image_uris?.normal || c.image1; gridHtml += `<div class="pool-card-wrapper" title="${sanitizeHTML(c.name)}"><img src="${sanitizeHTML(img)}" class="pool-card-img" loading="lazy"></div>`; });
+                        let gridHtml = '';
+                        pool.forEach(c => {
+                            const img = safeHttpUrl(c.image_uris?.normal || c.image1, 'card_back.webp', { allowRelative: true });
+                            gridHtml += `<div class="pool-card-wrapper" title="${escapeHtml(c.name)}"><img src="${escapeHtml(img)}" class="pool-card-img" loading="lazy"></div>`;
+                        });
                         grid.innerHTML = gridHtml;
                     }
                 } else { grid.style.display = 'none'; showBtn.innerText = "Show Eligible Commanders"; }
@@ -153,10 +175,24 @@ export function initPlayerViewModule(utils, state) {
                 filtered.forEach(c => {
                     const div = document.createElement('div'); div.className = 'search-result-item';
                     let priceStr = s.currency === 'eur' ? `€${c.prices.eur}` : `$${c.prices.usd}`;
-                    div.innerHTML = `<img src="${sanitizeHTML(c.image1)}" style="width:50px; border-radius:4px;" loading="lazy"><div style="text-align:left;"><div style="color:white; font-weight:bold; font-size:0.95rem;">${sanitizeHTML(c.name)}</div><div style="font-size:0.8rem; color:#aaa;">Rank #${c.rank_edhrec} • <span style="color:#2ecc71;">${priceStr}</span></div></div>`;
+                    const safeThumb = safeHttpUrl(c.image1, 'card_back.webp', { allowRelative: true });
+                    div.innerHTML = `<img src="${escapeHtml(safeThumb)}" style="width:50px; border-radius:4px;" loading="lazy"><div style="text-align:left;"><div style="color:white; font-weight:bold; font-size:0.95rem;">${escapeHtml(c.name)}</div><div style="font-size:0.8rem; color:#aaa;">Rank #${Number(c.rank_edhrec) || 0} • <span style="color:#2ecc71;">${escapeHtml(priceStr)}</span></div></div>`;
                     div.onclick = () => {
-                        playSound('sfx-click'); showConfirm("Confirm Selection", `Select ${c.name} as your commander?`, () => {
-                            playSound('sfx-choose'); update(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`), { selected: c.name, image: c.image1, display_rank: c.rank_edhrec, scryfall_uri: c.scryfall_uri, color_identity: c.color_identity || [], generated: null, rerollCount: 0 });
+                        playSound('sfx-click'); showConfirm("Confirm Selection", `Select ${c.name} as your commander?`, async () => {
+                            playSound('sfx-choose');
+                            try {
+                                await saveCommanderSelection({
+                                    selected: c.name,
+                                    image: c.image1,
+                                    display_rank: c.rank_edhrec,
+                                    scryfall_uri: c.scryfall_uri,
+                                    color_identity: c.color_identity || [],
+                                    generated: null,
+                                    rerollCount: 0
+                                });
+                            } catch (err) {
+                                showToast(err?.message || "Failed to save commander selection.", true);
+                            }
                         });
                     };
                     resultsDiv.appendChild(div);
@@ -171,19 +207,24 @@ export function initPlayerViewModule(utils, state) {
         const canReroll = currentRerollCount < maxRerollsAllowed; const rerollsRemaining = maxRerollsAllowed - currentRerollCount;
 
         const createCardDiv = (card, i) => {
-            let img1 = card.image_uris?.normal || (card.card_faces && card.card_faces[0].image_uris?.normal) || card.image1;
-            let img2 = (card.card_faces && card.card_faces[1] && card.card_faces[1].image_uris?.normal) || card.image2 || null;
+            let img1 = safeHttpUrl(card.image_uris?.normal || (card.card_faces && card.card_faces[0].image_uris?.normal) || card.image1, 'card_back.webp', { allowRelative: true });
+            let rawImg2 = (card.card_faces && card.card_faces[1] && card.card_faces[1].image_uris?.normal) || card.image2 || null;
+            let img2 = rawImg2 ? safeHttpUrl(rawImg2, '', { allowRelative: true }) : null;
             let priceString = "Price N/A";
             if (card.prices) { if (s.currency === 'eur' && card.prices.eur !== 9999) priceString = `€${card.prices.eur}`; else if (s.currency === 'usd' && card.prices.usd !== 9999) priceString = `$${card.prices.usd}`; }
             
-            const safeCardName = sanitizeHTML(card.name); const edhrecSlug = safeCardName.toLowerCase().replace(/[^a-z0-9]+/g, '-'); const edhrecLink = `https://edhrec.com/commanders/${edhrecSlug}`;
-            const cardDiv = document.createElement('div'); cardDiv.className = 'option-card'; cardDiv.setAttribute('data-name', safeCardName); 
+            const safeCardName = escapeHtml(card.name);
+            const edhrecSlug = String(card.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+            const edhrecLink = safeHttpUrl(`https://edhrec.com/commanders/${edhrecSlug}`, 'https://edhrec.com');
+            const cardDiv = document.createElement('div'); cardDiv.className = 'option-card'; cardDiv.setAttribute('data-name', card.name || ''); 
             
-            let imageHtml = img2 ? `<div class="scene"><div class="card-3d" id="card3d-${i}"><a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')" style="display:block;" class="card-face card-face-front"><img src="${sanitizeHTML(img1)}" class="commander-img" loading="lazy"></a><a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')" style="display:block;" class="card-face card-face-back"><img src="${sanitizeHTML(img2)}" class="commander-img" loading="lazy"></a></div></div><button class="flip-btn" onclick="window.flipCard3D('card3d-${i}', event)">🔄 Flip Card</button>` : `<a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')"><img id="img-${i}" src="${sanitizeHTML(img1)}" class="commander-img" loading="lazy"></a>`;
+            let imageHtml = img2
+                ? `<div class="scene"><div class="card-3d" id="card3d-${i}"><a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" style="display:block;" class="card-face card-face-front cmdr-ext-link"><img src="${escapeHtml(img1)}" class="commander-img" loading="lazy"></a><a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" style="display:block;" class="card-face card-face-back cmdr-ext-link"><img src="${escapeHtml(img2)}" class="commander-img" loading="lazy"></a></div></div><button type="button" class="flip-btn" data-flip-id="card3d-${i}">🔄 Flip Card</button>`
+                : `<a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" class="cmdr-ext-link"><img id="img-${i}" src="${escapeHtml(img1)}" class="commander-img" loading="lazy"></a>`;
 
             cardDiv.innerHTML = `
                 <div class="option-card-header">
-                    <span class="option-rank-pill">Rank #${card.display_rank}</span>
+                    <span class="option-rank-pill">Rank #${Number(card.display_rank) || 0}</span>
                     <div class="mana-container" style="margin:0;">${getColorBadges(card.color_identity)}</div>
                 </div>
                 <div class="option-card-img-wrapper">
@@ -191,14 +232,26 @@ export function initPlayerViewModule(utils, state) {
                 </div>
                 <div class="option-card-body">
                     <h3 class="option-card-title" title="${safeCardName}">${safeCardName}</h3>
-                    <div class="option-card-price">${priceString}</div>
+                    <div class="option-card-price">${escapeHtml(priceString)}</div>
                 </div>
                 <div class="option-card-actions">
-                    <button class="select-btn select-cmdr-cta" data-idx="${i}">⚔️ Select Commander</button>
-                    <button type="button" class="inspect-action-btn" onclick="window.openCardInspector('${safeCardName}')">✨ 3D Inspect</button>
-                    ${canReroll ? `<button class="reroll-btn" data-idx="${i}" id="btn-reroll-${i}">🎲 Reroll Slot (${rerollsRemaining} left)</button>` : ''}
+                    <button type="button" class="select-btn select-cmdr-cta" data-idx="${i}">⚔️ Select Commander</button>
+                    <button type="button" class="inspect-action-btn" data-card-name="${safeCardName}">✨ 3D Inspect</button>
+                    ${canReroll ? `<button type="button" class="reroll-btn" data-idx="${i}" id="btn-reroll-${i}">🎲 Reroll Slot (${rerollsRemaining} left)</button>` : ''}
                 </div>
             `;
+
+            cardDiv.querySelectorAll('.cmdr-ext-link').forEach((a) => {
+                a.addEventListener('click', () => playSound('sfx-click'));
+            });
+            const flipBtn = cardDiv.querySelector('.flip-btn');
+            if (flipBtn) {
+                flipBtn.onclick = (event) => window.flipCard3D(flipBtn.dataset.flipId, event);
+            }
+            const inspectBtn = cardDiv.querySelector('.inspect-action-btn');
+            if (inspectBtn) {
+                inspectBtn.onclick = () => window.openCardInspector?.(card.name);
+            }
 
             cardDiv.querySelector('.select-btn').onclick = () => {
                 playSound('sfx-click'); 
@@ -228,8 +281,8 @@ export function initPlayerViewModule(utils, state) {
             container.innerHTML = ""; list.forEach((card, i) => { const cardDiv = createCardDiv(card, i); container.appendChild(cardDiv); setTimeout(() => { playSound('sfx-reveal'); cardDiv.classList.add('revealed'); }, i * 1200 + 100); });
         } else {
             list.forEach((card, i) => {
-                const existingCard = container.children[i]; const safeCardName = sanitizeHTML(card.name);
-                if (!existingCard || existingCard.getAttribute('data-name') !== safeCardName) {
+                const existingCard = container.children[i];
+                if (!existingCard || existingCard.getAttribute('data-name') !== (card.name || '')) {
                     const newCardDiv = createCardDiv(card, i); if (existingCard) container.replaceChild(newCardDiv, existingCard); else container.appendChild(newCardDiv);
                     setTimeout(() => { playSound('sfx-reveal'); newCardDiv.classList.add('revealed'); }, 50);
                 } else {
@@ -243,9 +296,9 @@ export function initPlayerViewModule(utils, state) {
 
     async function renderInteractiveDraft(activeDraft, container, s, players) {
         if (activeDraft.isComplete) { container.innerHTML = `<div style="display:flex; flex-direction:column; align-items:center; margin-top:50px;"><h2 style="color:var(--gold); font-family:Cinzel;">Finalizing Draft...</h2><span class="mana-spinner"></span></div>`; return; }
-        if (activeDraft.format === 'async_draft') { const { renderAsyncDraft } = await import('./draft-async.js?v=12.2'); renderAsyncDraft(activeDraft, container, s, state.currentPlayerId, players, utils); } 
-        else if (activeDraft.format === 'snake_draft') { const { renderSnakeDraft } = await import('./draft-snake.js?v=12.2'); renderSnakeDraft(activeDraft, container, s, state.currentPlayerId, players, utils); } 
-        else if (activeDraft.format === 'burn_draft') { const { renderBurnDraft } = await import('./draft-burn.js?v=12.2'); renderBurnDraft(activeDraft, container, s, state.currentPlayerId, players, utils); }
+        if (activeDraft.format === 'async_draft') { const { renderAsyncDraft } = await import('./draft-async.js?v=12.3'); renderAsyncDraft(activeDraft, container, s, state.currentPlayerId, players, utils); } 
+        else if (activeDraft.format === 'snake_draft') { const { renderSnakeDraft } = await import('./draft-snake.js?v=12.3'); renderSnakeDraft(activeDraft, container, s, state.currentPlayerId, players, utils); } 
+        else if (activeDraft.format === 'burn_draft') { const { renderBurnDraft } = await import('./draft-burn.js?v=12.3'); renderBurnDraft(activeDraft, container, s, state.currentPlayerId, players, utils); }
     }
 
     function renderFinalSelection(list, s) {
@@ -253,14 +306,27 @@ export function initPlayerViewModule(utils, state) {
         const cardContainer = document.createElement('div'); cardContainer.style.display = 'flex'; cardContainer.style.flexWrap = 'wrap'; cardContainer.style.justifyContent = 'center'; cardContainer.style.gap = '30px'; cardContainer.style.width = '100%';
         
         list.forEach((card, i) => {
-            let img1 = card.image_uris?.normal || (card.card_faces && card.card_faces[0].image_uris?.normal) || card.image1; let img2 = (card.card_faces && card.card_faces[1] && card.card_faces[1].image_uris?.normal) || card.image2 || null;
+            let img1 = safeHttpUrl(card.image_uris?.normal || (card.card_faces && card.card_faces[0].image_uris?.normal) || card.image1, 'card_back.webp', { allowRelative: true });
+            let rawImg2 = (card.card_faces && card.card_faces[1] && card.card_faces[1].image_uris?.normal) || card.image2 || null;
+            let img2 = rawImg2 ? safeHttpUrl(rawImg2, '', { allowRelative: true }) : null;
             let priceString = "Price N/A"; if (card.prices) { if (s.currency === 'eur' && card.prices.eur !== 9999) priceString = `€${card.prices.eur}`; else if (s.currency === 'usd' && card.prices.usd !== 9999) priceString = `$${card.prices.usd}`; }
-            const safeCardName = sanitizeHTML(card.name); const edhrecSlug = safeCardName.toLowerCase().replace(/[^a-z0-9]+/g, '-'); const edhrecLink = `https://edhrec.com/commanders/${edhrecSlug}`;
+            const safeCardName = escapeHtml(card.name);
+            const edhrecSlug = String(card.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+            const edhrecLink = safeHttpUrl(`https://edhrec.com/commanders/${edhrecSlug}`, 'https://edhrec.com');
             const cardDiv = document.createElement('div'); cardDiv.className = 'option-card revealed'; cardDiv.style.transition = 'none'; cardDiv.style.transform = 'none'; cardDiv.style.opacity = '1';
             
-            let imageHtml = img2 ? `<div class="scene"><div class="card-3d" id="final-card3d-${i}"><a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')" style="display:block;" class="card-face card-face-front"><img src="${sanitizeHTML(img1)}" class="commander-img" loading="lazy"></a><a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')" style="display:block;" class="card-face card-face-back"><img src="${sanitizeHTML(img2)}" class="commander-img" loading="lazy"></a></div></div><button class="flip-btn" onclick="window.flipCard3D('final-card3d-${i}', event)">🔄 Flip Card</button>` : `<a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')"><img id="final-img-${i}" src="${sanitizeHTML(img1)}" class="commander-img" loading="lazy"></a>`;
+            let imageHtml = img2
+                ? `<div class="scene"><div class="card-3d" id="final-card3d-${i}"><a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" style="display:block;" class="card-face card-face-front cmdr-ext-link"><img src="${escapeHtml(img1)}" class="commander-img" loading="lazy"></a><a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" style="display:block;" class="card-face card-face-back cmdr-ext-link"><img src="${escapeHtml(img2)}" class="commander-img" loading="lazy"></a></div></div><button type="button" class="flip-btn" data-flip-id="final-card3d-${i}">🔄 Flip Card</button>`
+                : `<a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" class="cmdr-ext-link"><img id="final-img-${i}" src="${escapeHtml(img1)}" class="commander-img" loading="lazy"></a>`;
 
-            cardDiv.innerHTML = `${imageHtml}<p class="price-tag" style="margin-top: 15px;">${priceString}</p><div class="mana-container">${getColorBadges(card.color_identity)}</div><p class="rank-tag" style="color:var(--gold); font-weight:bold; font-size: 1rem; margin-bottom: 15px;">EDHREC Rank: #${card.display_rank}</p><button class="select-btn" data-idx="${i}">Lock In ${safeCardName}</button>`;
+            cardDiv.innerHTML = `${imageHtml}<p class="price-tag" style="margin-top: 15px;">${escapeHtml(priceString)}</p><div class="mana-container">${getColorBadges(card.color_identity)}</div><p class="rank-tag" style="color:var(--gold); font-weight:bold; font-size: 1rem; margin-bottom: 15px;">EDHREC Rank: #${Number(card.display_rank) || 0}</p><button type="button" class="select-btn" data-idx="${i}">Lock In ${safeCardName}</button>`;
+            cardDiv.querySelectorAll('.cmdr-ext-link').forEach((a) => {
+                a.addEventListener('click', () => playSound('sfx-click'));
+            });
+            const flipBtn = cardDiv.querySelector('.flip-btn');
+            if (flipBtn) {
+                flipBtn.onclick = (event) => window.flipCard3D(flipBtn.dataset.flipId, event);
+            }
             cardDiv.querySelector('.select-btn').onclick = () => { 
                 playSound('sfx-click'); 
                 showConfirm("Seal Your Champion?", `Are you sure you want to lock in ${card.name} as your commander? This choice is final.`, () => { 
@@ -273,16 +339,19 @@ export function initPlayerViewModule(utils, state) {
     }
 
     function renderFinalForm(data) {
-        const container = document.getElementById('content'); const safeSelected = sanitizeHTML(data.selected);
-        const edhrecSlug = safeSelected.toLowerCase().replace(/[^a-z0-9]+/g, '-'); const edhrecLink = `https://edhrec.com/commanders/${edhrecSlug}`;
+        const container = document.getElementById('content');
+        const safeSelected = escapeHtml(data.selected);
+        const edhrecSlug = String(data.selected || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        const edhrecLink = safeHttpUrl(`https://edhrec.com/commanders/${edhrecSlug}`, 'https://edhrec.com');
+        const safeImg = safeHttpUrl(data.image, 'card_back.webp', { allowRelative: true });
 
         container.innerHTML = `
             <div class="form-container">
                 <h2 style="color:var(--gold); font-family:Cinzel; margin-bottom:10px;">Commander Selected</h2>
                 <h3 style="font-family:Cinzel; color:white; font-size:1.6rem; margin-bottom:5px;">${safeSelected}</h3>
                 <div class="mana-container">${getColorBadges(data.color_identity)}</div>
-                <p style="margin: 0 0 15px 0; font-size: 1.1rem; color: #d4af37; font-weight:bold;">EDHREC Rank: ${data.display_rank ? `#${data.display_rank}` : "Unranked"}</p>
-                <a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')" title="View on EDHREC"><img src="${sanitizeHTML(data.image)}" class="final-commander-img" loading="lazy"></a><br><br>
+                <p style="margin: 0 0 15px 0; font-size: 1.1rem; color: #d4af37; font-weight:bold;">EDHREC Rank: ${data.display_rank ? `#${Number(data.display_rank)}` : "Unranked"}</p>
+                <a id="finalFormEdhrecLink" href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" title="View on EDHREC"><img src="${escapeHtml(safeImg)}" class="final-commander-img" loading="lazy"></a><br><br>
                 
                 <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 25px; flex-wrap: wrap;">
                     <button id="brewMoxfield" class="secondary-btn" style="padding: 8px 12px; font-size: 0.85rem; border-color: #dfb2f4; color: #dfb2f4; box-shadow: 0 0 10px rgba(223, 178, 244, 0.2);">☕ Brew on Moxfield</button>
@@ -290,9 +359,11 @@ export function initPlayerViewModule(utils, state) {
                 </div>
 
                 <p style="font-family:Cinzel; color:var(--gold);">Submit Deck Link</p>
-                <input type="text" id="linkIn" value="${data.deck ? sanitizeHTML(data.deck) : ''}" placeholder="Moxfield / Archidekt URL..." style="width:80%; max-width:300px; font-size: 16px;">
+                <input type="text" id="linkIn" value="${data.deck ? escapeHtml(data.deck) : ''}" placeholder="Moxfield / Archidekt URL..." style="width:80%; max-width:300px; font-size: 16px;">
                 <br><button id="saveDeckBtn" class="select-btn">Save & Calculate Price</button>
             </div>`;
+
+        document.getElementById('finalFormEdhrecLink')?.addEventListener('click', () => playSound('sfx-click'));
 
         document.getElementById('brewMoxfield').onclick = () => {
             playSound('sfx-click');
@@ -300,7 +371,7 @@ export function initPlayerViewModule(utils, state) {
             const numPart = data.collector_number ? ` ${data.collector_number}` : '';
             const decklist = `1 ${data.selected}${setPart}${numPart} *CMDR*`;
             const url = `https://www.moxfield.com/import?c=${encodeURIComponent(decklist)}`;
-            window.open(url, '_blank');
+            window.open(url, '_blank', 'noopener,noreferrer');
             showToast("Opening Moxfield importer with exact card art...", false, 3000, true);
         };
 
@@ -322,14 +393,14 @@ export function initPlayerViewModule(utils, state) {
                 }
                 
                 const payload = [{ "c": "c", "f": 0, "q": 1, "u": scryfallId }];
-                window.open(`https://archidekt.com/sandbox?deck=${encodeURIComponent(JSON.stringify(payload))}`, '_blank');
+                window.open(`https://archidekt.com/sandbox?deck=${encodeURIComponent(JSON.stringify(payload))}`, '_blank', 'noopener,noreferrer');
                 showToast("Archidekt Sandbox created!", false, 3000, true);
             } catch(e) {
                 const setPart = data.card_set ? ` (${data.card_set.toUpperCase()})` : '';
                 const numPart = data.collector_number ? ` ${data.collector_number}` : '';
                 navigator.clipboard.writeText(`${data.selected}${setPart}${numPart}`).then(() => {
                     showToast("Commander copied! Paste into Archidekt.", false, 4000, true);
-                    window.open('https://www.archidekt.com/', '_blank');
+                    window.open('https://www.archidekt.com/', '_blank', 'noopener,noreferrer');
                 });
             } finally {
                 btn.innerHTML = originalText;
@@ -339,15 +410,19 @@ export function initPlayerViewModule(utils, state) {
 
         document.getElementById('saveDeckBtn').onclick = async () => {
             playSound('sfx-click'); const link = document.getElementById('linkIn').value.trim(); const lowerLink = link.toLowerCase();
-            if (link && !lowerLink.startsWith('http://') && !lowerLink.startsWith('https://')) {
+            if (!link) return showToast("Please enter a URL.", true);
+            const validatedLink = safeHttpUrl(link, '');
+            if (!validatedLink) {
                 return showToast("Invalid URL. Must start with http:// or https://", true);
             }
+            const s = (await get(ref(db, `rooms/${state.currentRoom}/settings`))).val() || {};
+            const isBlindHidden = s.blindDraft === true && s.revealed !== true;
+
             if (lowerLink.includes("archidekt.com") || lowerLink.includes("moxfield.com")) {
                 const btn = document.getElementById('saveDeckBtn'); btn.innerHTML = '<span class="mana-spinner"></span> Calculating...'; btn.disabled = true;
                 showToast(lowerLink.includes("moxfield.com") ? "Calculating deck price... (Moxfield APIs may take a few seconds)" : "Calculating deck price...", false, 0);
                 try {
-                    const s = (await get(ref(db, `rooms/${state.currentRoom}/settings`))).val() || {};
-                    const res = await fetchDeckPriceLocal(link, s.currency, s.includeCmdr, data.selected);
+                    const res = await fetchDeckPriceLocal(validatedLink, s.currency, s.includeCmdr, data.selected);
                     if (res.error) { showToast(res.error, true); } else {
                         const maxDeckBudget = s.deckBudget !== undefined ? parseFloat(s.deckBudget) : 50;
                         const maxBracket = s.maxBracket !== undefined ? parseFloat(s.maxBracket) : 0;
@@ -356,10 +431,30 @@ export function initPlayerViewModule(utils, state) {
                         const overallLegal = isSizeLegal && isBracketLegal;
                         const isUnderBudget = maxDeckBudget === 0 || (res.total || 0) <= maxDeckBudget;
 
-                        let updates = { deck: link, deckPrice: res.total || 0, isLegal: overallLegal, deckSize: res.deckSize, deckSalt: res.deckSalt, deckBracket: res.deckBracket };
+                        let updates = { deck: validatedLink, deckPrice: res.total || 0, isLegal: overallLegal, deckSize: res.deckSize, deckSalt: res.deckSalt, deckBracket: res.deckBracket };
                         if (res.commanderArt) updates.image = res.commanderArt;
                         if (overallLegal && isUnderBudget && data.lockedDeckPrice === undefined) updates.lockedDeckPrice = res.total || 0;
-                        await update(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`), updates);
+
+                        if (isBlindHidden) {
+                            const submitBlindFn = httpsCallable(functions, 'submitBlindPick');
+                            await submitBlindFn({
+                                roomId: state.currentRoom,
+                                pickData: {
+                                    selected: data.selected,
+                                    image: updates.image || data.image || null,
+                                    display_rank: data.display_rank ?? null,
+                                    scryfall_uri: data.scryfall_uri || null,
+                                    color_identity: data.color_identity || [],
+                                    card_set: data.card_set || '',
+                                    collector_number: data.collector_number || '',
+                                    scryfall_id: data.scryfall_id || '',
+                                    companion: data.companion || null,
+                                    ...updates
+                                }
+                            });
+                        } else {
+                            await update(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`), updates);
+                        }
                         
                         if (!isBracketLegal) {
                             showToast(`Deck saved! ⚠️ Note: Deck is Bracket ${res.deckBracket}, exceeding lobby limit of ${maxBracket}.`, true, 5000);
@@ -370,10 +465,26 @@ export function initPlayerViewModule(utils, state) {
                     }
                 } catch (e) { showToast("Calculation failed. Check URL.", true); } finally { btn.innerHTML = "Save & Calculate Price"; btn.disabled = false; }
             } else {
-                if (!link) return showToast("Please enter a URL.", true);
-                showConfirm("Price Calculation Unavailable", "You can add a link using other deck builders, but the deck pricing feature currently only works with Archidekt and Moxfield. Do you want to proceed?", async () => {
-                    await update(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`), { deck: link, deckPrice: 0, lockedDeckPrice: 0, isLegal: true });
-                    showToast("Deck saved.", false, 3000, true); setTimeout(() => window.closePlayerView(), 1000);
+                showConfirm("Unverified Deck URL", "Automatic legality and price verification only work with Archidekt and Moxfield. External links will be marked as unverified (0 price, requires manual host approval). Do you want to proceed?", async () => {
+                    const unverifiedUpdates = { deck: validatedLink, deckPrice: 0, isLegal: false };
+                    if (isBlindHidden) {
+                        const submitBlindFn = httpsCallable(functions, 'submitBlindPick');
+                        await submitBlindFn({
+                            roomId: state.currentRoom,
+                            pickData: {
+                                selected: data.selected,
+                                image: data.image || null,
+                                display_rank: data.display_rank ?? null,
+                                scryfall_uri: data.scryfall_uri || null,
+                                color_identity: data.color_identity || [],
+                                ...unverifiedUpdates
+                            }
+                        });
+                    } else {
+                        await update(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`), unverifiedUpdates);
+                    }
+                    showToast("Deck saved (unverified external URL — requires host approval or Archidekt/Moxfield).", false, 3500, true);
+                    setTimeout(() => window.closePlayerView(), 1000);
                 });
             }
         };
@@ -396,26 +507,30 @@ export function initPlayerViewModule(utils, state) {
                 await new Promise(r => setTimeout(r, 550));
             }
         }
-        if (actionType === 'async_pick') { const { handleAsyncPick } = await import('./draft-async.js?v=12.2'); await handleAsyncPick(payload, state.currentRoom, state.currentPlayerId, utils); } 
-        else if (actionType === 'snake_pick') { const { handleSnakePick } = await import('./draft-snake.js?v=12.2'); await handleSnakePick(payload, state.currentRoom, state.currentPlayerId, utils); } 
-        else if (actionType === 'burn_pick') { const { handleBurnPick } = await import('./draft-burn.js?v=12.2'); await handleBurnPick(payload, state.currentRoom, state.currentPlayerId, utils); }
+        if (actionType === 'async_pick') { const { handleAsyncPick } = await import('./draft-async.js?v=12.3'); await handleAsyncPick(payload, state.currentRoom, state.currentPlayerId, utils); } 
+        else if (actionType === 'snake_pick') { const { handleSnakePick } = await import('./draft-snake.js?v=12.3'); await handleSnakePick(payload, state.currentRoom, state.currentPlayerId, utils); } 
+        else if (actionType === 'burn_pick') { const { handleBurnPick } = await import('./draft-burn.js?v=12.3'); await handleBurnPick(payload, state.currentRoom, state.currentPlayerId, utils); }
     };
 
     async function handlePartnerSelection(card, img1) {
         if (!card.isPartner) {
             playSound('sfx-choose');
-            await update(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`), { 
-                selected: card.name, 
-                image: img1, 
-                display_rank: card.display_rank, 
-                scryfall_uri: card.scryfall_uri, 
-                color_identity: card.color_identity || [], 
-                card_set: card.set || '', 
-                collector_number: card.collector_number || '', 
-                scryfall_id: card.id || '', 
-                generated: null, 
-                rerollCount: 0 
-            });
+            try {
+                await saveCommanderSelection({ 
+                    selected: card.name, 
+                    image: img1, 
+                    display_rank: card.display_rank, 
+                    scryfall_uri: card.scryfall_uri, 
+                    color_identity: card.color_identity || [], 
+                    card_set: card.set || '', 
+                    collector_number: card.collector_number || '', 
+                    scryfall_id: card.id || '', 
+                    generated: null, 
+                    rerollCount: 0 
+                });
+            } catch (err) {
+                showToast(err?.message || "Failed to save commander selection.", true);
+            }
             return;
         }
 
@@ -452,18 +567,22 @@ export function initPlayerViewModule(utils, state) {
 
     async function sealSolo(card, img1) {
         playSound('sfx-choose');
-        await update(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`), { 
-            selected: card.name, 
-            image: img1, 
-            display_rank: card.display_rank, 
-            scryfall_uri: card.scryfall_uri, 
-            color_identity: card.color_identity || [], 
-            card_set: card.set || '', 
-            collector_number: card.collector_number || '', 
-            scryfall_id: card.id || '', 
-            generated: null, 
-            rerollCount: 0 
-        });
+        try {
+            await saveCommanderSelection({ 
+                selected: card.name, 
+                image: img1, 
+                display_rank: card.display_rank, 
+                scryfall_uri: card.scryfall_uri, 
+                color_identity: card.color_identity || [], 
+                card_set: card.set || '', 
+                collector_number: card.collector_number || '', 
+                scryfall_id: card.id || '', 
+                generated: null, 
+                rerollCount: 0 
+            });
+        } catch (err) {
+            showToast(err?.message || "Failed to seal commander.", true);
+        }
     }
 
     function renderPartnerCompanionModal(card1, img1, companions) {
@@ -477,68 +596,88 @@ export function initPlayerViewModule(utils, state) {
 
         modal.style.display = 'flex';
         modal.innerHTML = `
-            <div class="inspect-modal-backdrop" onclick="document.getElementById('partnerCompanionModal').style.display='none'"></div>
+            <div class="inspect-modal-backdrop" data-action="close-companion-modal"></div>
             <div class="inspect-modal-container" style="max-width: 900px; width: 95%;">
-                <button class="inspect-close-btn" onclick="document.getElementById('partnerCompanionModal').style.display='none'">✕</button>
+                <button type="button" class="inspect-close-btn" data-action="close-companion-modal">✕</button>
                 <div style="padding: 25px; text-align: center; width: 100%; box-sizing: border-box;">
                     <h2 style="font-family: Cinzel; color: var(--gold); margin: 0 0 5px 0;">⚔️ Choose Your Companion Partner</h2>
                     <p style="color: #aaa; margin: 0 0 20px 0; font-size: 0.95rem;">
-                        Primary Commander: <strong style="color: white;">${sanitizeHTML(card1.name)}</strong>
+                        Primary Commander: <strong style="color: white;">${escapeHtml(card1.name)}</strong>
                     </p>
 
                     <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; margin-bottom: 25px;">
-                        ${companions.map((comp, idx) => `
-                            <div class="option-card revealed" style="width: 220px; padding: 12px; transition: transform 0.15s ease;" onmouseover="this.style.transform='translateY(-6px)'" onmouseout="this.style.transform='none'">
-                                <img src="${sanitizeHTML(comp.image1 || comp.image_uris?.normal || 'card_back.webp')}" style="width: 100%; border-radius: 8px;" alt="${sanitizeHTML(comp.name)}">
-                                <h4 style="margin: 10px 0 5px 0; color: white; font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${sanitizeHTML(comp.name)}</h4>
+                        ${companions.map((comp, idx) => {
+                            const compImg = safeHttpUrl(comp.image1 || comp.image_uris?.normal, 'card_back.webp', { allowRelative: true });
+                            return `
+                            <div class="option-card revealed partner-comp-card" style="width: 220px; padding: 12px; transition: transform 0.15s ease;">
+                                <img src="${escapeHtml(compImg)}" style="width: 100%; border-radius: 8px;" alt="${escapeHtml(comp.name)}">
+                                <h4 style="margin: 10px 0 5px 0; color: white; font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(comp.name)}</h4>
                                 <div class="mana-container">${getColorBadges(comp.color_identity)}</div>
-                                <button class="select-btn" onclick="window._confirmCompanionSelection(${idx})" style="width: 100%; margin-top: 10px; padding: 8px 12px; font-size: 0.85rem;">
-                                    Pair with ${sanitizeHTML(comp.name)}
+                                <button type="button" class="select-btn" data-action="confirm-companion" data-comp-idx="${idx}" style="width: 100%; margin-top: 10px; padding: 8px 12px; font-size: 0.85rem;">
+                                    Pair with ${escapeHtml(comp.name)}
                                 </button>
                             </div>
-                        `).join('')}
+                            `;
+                        }).join('')}
                     </div>
 
-                    <button class="secondary-btn" onclick="window._sealSoloFromModal()" style="padding: 8px 20px; font-size: 0.9rem;">
-                        Skip Companion (Play ${sanitizeHTML(card1.name)} Solo)
+                    <button type="button" class="secondary-btn" data-action="seal-solo-companion" style="padding: 8px 20px; font-size: 0.9rem;">
+                        Skip Companion (Play ${escapeHtml(card1.name)} Solo)
                     </button>
                 </div>
             </div>
         `;
 
-        window._sealSoloFromModal = () => {
-            modal.style.display = 'none';
-            sealSolo(card1, img1);
-        };
+        modal.querySelectorAll('.partner-comp-card').forEach((cardEl) => {
+            cardEl.addEventListener('mouseenter', () => { cardEl.style.transform = 'translateY(-6px)'; });
+            cardEl.addEventListener('mouseleave', () => { cardEl.style.transform = 'none'; });
+        });
 
-        window._confirmCompanionSelection = async (idx) => {
-            const comp = companions[idx];
-            modal.style.display = 'none';
-            playSound('sfx-choose');
+        delegateEvent(modal, 'click', '[data-action]', async (_event, target) => {
+            const action = target.dataset.action;
+            if (action === 'close-companion-modal') {
+                modal.style.display = 'none';
+                return;
+            }
+            if (action === 'seal-solo-companion') {
+                modal.style.display = 'none';
+                await sealSolo(card1, img1);
+                return;
+            }
+            if (action === 'confirm-companion') {
+                const idx = Number(target.dataset.compIdx);
+                const comp = companions[idx];
+                if (!comp) return;
+                modal.style.display = 'none';
+                playSound('sfx-choose');
 
-            const dualName = `${card1.name} // ${comp.name}`;
-            const combinedColors = Array.from(new Set([...(card1.color_identity || []), ...(comp.color_identity || [])]));
-            
-            await update(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`), { 
-                selected: dualName, 
-                image: img1, 
-                display_rank: card1.display_rank, 
-                scryfall_uri: card1.scryfall_uri, 
-                color_identity: combinedColors, 
-                card_set: card1.set || '', 
-                collector_number: card1.collector_number || '', 
-                scryfall_id: card1.id || '', 
-                companion: {
-                    name: comp.name,
-                    image: comp.image1,
-                    color_identity: comp.color_identity || []
-                },
-                generated: null, 
-                rerollCount: 0 
-            });
+                const dualName = `${card1.name} // ${comp.name}`;
+                const combinedColors = Array.from(new Set([...(card1.color_identity || []), ...(comp.color_identity || [])]));
 
-            showToast(`👑 Locked in dual commanders: ${dualName}!`, false, 3500, true);
-        };
+                try {
+                    await saveCommanderSelection({ 
+                        selected: dualName, 
+                        image: img1, 
+                        display_rank: card1.display_rank, 
+                        scryfall_uri: card1.scryfall_uri, 
+                        color_identity: combinedColors, 
+                        card_set: card1.set || '', 
+                        collector_number: card1.collector_number || '', 
+                        scryfall_id: card1.id || '', 
+                        companion: {
+                            name: comp.name,
+                            image: comp.image1 || comp.image_uris?.normal || null,
+                            color_identity: comp.color_identity || []
+                        },
+                        generated: null, 
+                        rerollCount: 0 
+                    });
+                    showToast(`👑 Locked in dual commanders: ${dualName}!`, false, 3500, true);
+                } catch (err) {
+                    showToast(err?.message || "Failed to seal dual commanders.", true);
+                }
+            }
+        });
     }
 
     window.openPlayerView = async () => {
@@ -546,15 +685,32 @@ export function initPlayerViewModule(utils, state) {
         if (state.activePlayerListener) { state.activePlayerListener(); state.activePlayerListener = null; }
         
         const settingsSnap = await get(ref(db, `rooms/${state.currentRoom}/settings`)); const s = settingsSnap.val() || {}; const maxRerollsAllowed = s.maxRerolls !== undefined ? s.maxRerolls : 1;
-        get(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`)).then(snap => { document.getElementById('playerTitle').innerText = sanitizeHTML(snap.val().name) + "'s Challenge"; });
+        get(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`)).then(snap => {
+            const pName = snap.val()?.name || 'Player';
+            document.getElementById('playerTitle').textContent = pName + "'s Challenge";
+        });
 
         // Listen for changes in the room data
-        state.activePlayerListener = onValue(ref(db, `rooms/${state.currentRoom}`), (snap) => {
+        state.activePlayerListener = onValue(ref(db, `rooms/${state.currentRoom}`), async (snap) => {
             const roomData = snap.val() || {}; const currentS = roomData.settings || s; const data = roomData.players?.[state.currentPlayerId] || {}; const activeDraft = roomData.activeDraft;
             if (!document.getElementById('view-player').classList.contains('active')) return;
             const container = document.getElementById('content');
 
-            if (data.selected) { isSearchingManually = false; renderFinalForm(data); }
+            if (data.selected) {
+                isSearchingManually = false;
+                renderFinalForm(data);
+            } else if (data.blindLocked && currentS.blindDraft === true && currentS.revealed !== true && auth.currentUser?.uid) {
+                isSearchingManually = false;
+                try {
+                    const secretSnap = await get(ref(db, `room_secret_picks/${state.currentRoom}/${auth.currentUser.uid}`));
+                    const secretData = secretSnap.val();
+                    if (secretData && secretData.selected) {
+                        renderFinalForm({ ...data, ...secretData });
+                        return;
+                    }
+                } catch (_) {}
+                container.innerHTML = `<div class="form-container"><h2 style="color:var(--gold); font-family:Cinzel;">🔒 Blind Pick Locked</h2><p style="color:#aaa;">Your commander pick is safely hidden until all players lock in or the Host reveals the draft.</p></div>`;
+            }
             else if (activeDraft && currentS.draftFormat !== 'independent') { isSearchingManually = false; renderInteractiveDraft(activeDraft, container, currentS, roomData.players); }
             else if (data.generated) {
                 isSearchingManually = false;

@@ -1,7 +1,8 @@
 // Native Standalone Deck Builder, "My Armory" Multi-Deck Manager,
 // Official WotC Bracket 1-5 Analyzer, Auto-Role Tagging, and Hypergeometric Draw Calculator
 
-import { isOfficialGameChanger } from './card-inspector.js?v=12.2';
+import { isOfficialGameChanger } from './card-inspector.js?v=12.3';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.3';
 
 const ARMORY_STORAGE_KEY = 'mtg_armory_decks_v1';
 
@@ -28,7 +29,8 @@ const TWO_CARD_COMBO_PIECES = new Set([
 ]);
 
 export function initDeckBuilderModule(utils, state) {
-    const { sanitizeHTML, playSound, showToast, showConfirm, switchView } = utils;
+    const { playSound, showToast, showConfirm, switchView } = utils;
+    const sanitizeHTML = escapeHtml;
 
     // Load saved Armory decks from localStorage
     let armoryDecks = loadArmoryFromStorage();
@@ -408,13 +410,14 @@ export function initDeckBuilderModule(utils, state) {
 
         let handCardsHtml = '';
         simHand.forEach((c, idx) => {
-            const img = c.image || (c.image_uris?.normal) || 'card_back.webp';
-            const safeName = sanitizeHTML(c.name || 'Card');
+            const rawImg = c.image || (c.image_uris?.normal) || 'card_back.webp';
+            const img = rawImg === 'card_back.webp' ? 'card_back.webp' : safeHttpUrl(rawImg, 'card_back.webp', { allowRelative: true });
+            const safeName = escapeHtml(c.name || 'Card');
             handCardsHtml += `
-                <div class="mulligan-card-item" onclick="window._bottomCardIndex(${idx})" title="${needsBottom ? 'Click to put on bottom of library' : safeName}">
-                    <img src="${sanitizeHTML(img)}" alt="${safeName}" class="mulligan-card-img">
+                <div class="mulligan-card-item" data-bottom-idx="${idx}" title="${needsBottom ? 'Click to put on bottom of library' : safeName}">
+                    <img src="${escapeHtml(img)}" alt="${safeName}" class="mulligan-card-img">
                     <span class="mulligan-card-name">${safeName}</span>
-                    ${needsBottom ? `<button class="mulligan-bottom-badge">⬇ Bottom</button>` : ''}
+                    ${needsBottom ? `<button type="button" class="mulligan-bottom-badge">⬇ Bottom</button>` : ''}
                 </div>
             `;
         });
@@ -422,9 +425,9 @@ export function initDeckBuilderModule(utils, state) {
         window._bottomCardIndex = bottomCard;
 
         modal.innerHTML = `
-            <div class="inspect-modal-backdrop" onclick="document.getElementById('sampleHandModal').style.display='none'"></div>
+            <div class="inspect-modal-backdrop" data-close-sample-hand="1"></div>
             <div class="inspect-modal-container" style="max-width: 950px; width: 95%;">
-                <button class="inspect-close-btn" onclick="document.getElementById('sampleHandModal').style.display='none'">✕</button>
+                <button type="button" class="inspect-close-btn" data-close-sample-hand="1">✕</button>
                 <div style="padding: 25px; text-align: left; width: 100%; box-sizing: border-box;">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 15px; margin-bottom: 20px;">
                         <div>
@@ -434,13 +437,13 @@ export function initDeckBuilderModule(utils, state) {
                             </p>
                         </div>
                         <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                            <button class="select-btn" onclick="window._doMulligan()" style="width: auto; padding: 8px 16px; font-size: 0.9rem; background: #eab308; color: black; font-weight: bold;">
+                            <button type="button" class="select-btn" data-sample-action="mulligan" style="width: auto; padding: 8px 16px; font-size: 0.9rem; background: #eab308; color: black; font-weight: bold;">
                                 🔄 London Mulligan ${mulliganCount === 0 ? '(Free #1)' : `(Mulligan #${mulliganCount + 1})`}
                             </button>
-                            <button class="secondary-btn" onclick="window._drawTurnCard()" style="padding: 8px 16px; font-size: 0.9rem; background: rgba(56,189,248,0.2); border: 1px solid #38bdf8; color: #38bdf8;">
+                            <button type="button" class="secondary-btn" data-sample-action="draw" style="padding: 8px 16px; font-size: 0.9rem; background: rgba(56,189,248,0.2); border: 1px solid #38bdf8; color: #38bdf8;">
                                 📜 Draw for Turn (${turnCount + 1})
                             </button>
-                            <button class="secondary-btn" onclick="window.openSampleHandModal()" style="padding: 8px 16px; font-size: 0.9rem;">
+                            <button type="button" class="secondary-btn" data-sample-action="fresh" style="padding: 8px 16px; font-size: 0.9rem;">
                                 🎲 Fresh 7
                             </button>
                         </div>
@@ -458,7 +461,7 @@ export function initDeckBuilderModule(utils, state) {
 
                     ${simBottomed.length > 0 ? `
                         <div style="margin-top: 20px; padding-top: 15px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 0.85rem; color: #888;">
-                            ⬇ Bottomed Cards (${simBottomed.length}): ${simBottomed.map(c => sanitizeHTML(c.name)).join(', ')}
+                            ⬇ Bottomed Cards (${simBottomed.length}): ${simBottomed.map(c => escapeHtml(c.name)).join(', ')}
                         </div>
                     ` : ''}
                 </div>
@@ -467,6 +470,20 @@ export function initDeckBuilderModule(utils, state) {
 
         window._doMulligan = doLondonMulligan;
         window._drawTurnCard = drawTurnCard;
+
+        delegateEvent(modal, 'click', '[data-bottom-idx]', (_, el) => {
+            const idx = parseInt(el.dataset.bottomIdx, 10);
+            if (!Number.isNaN(idx)) bottomCard(idx);
+        });
+        delegateEvent(modal, 'click', '[data-close-sample-hand]', () => {
+            modal.style.display = 'none';
+        });
+        delegateEvent(modal, 'click', '[data-sample-action]', (_, btn) => {
+            const act = btn.dataset.sampleAction;
+            if (act === 'mulligan') doLondonMulligan();
+            else if (act === 'draw') drawTurnCard();
+            else if (act === 'fresh') window.openSampleHandModal();
+        });
     }
 
     function renderDeckBuilderView(container) {
@@ -698,11 +715,11 @@ export function initDeckBuilderModule(utils, state) {
                         </div>
                     </div>
                     <div style="display: flex; gap: 10px;">
-                        <button class="secondary-btn" onclick="window._setCommanderPrompt()" style="padding: 6px 14px; font-size: 0.85rem;">
+                        <button type="button" class="secondary-btn" data-builder-action="set-commander" style="padding: 6px 14px; font-size: 0.85rem;">
                             ${currentDeck.commander ? 'Change Commander' : '+ Set Commander'}
                         </button>
                         ${currentDeck.commander ? `
-                            <button class="secondary-btn" onclick="window.openCardInspector('${sanitizeHTML(currentDeck.commander.name)}')" style="padding: 6px 14px; font-size: 0.85rem;">
+                            <button type="button" class="secondary-btn" data-inspect-card="${escapeHtml(currentDeck.commander.name)}" style="padding: 6px 14px; font-size: 0.85rem;">
                                 ✨ 3D Inspect
                             </button>
                         ` : ''}
@@ -717,6 +734,27 @@ export function initDeckBuilderModule(utils, state) {
         `;
 
         container.innerHTML = html;
+        delegateEvent(container, 'click', '[data-inspect-card]', (_, el) => {
+            if (typeof window.openCardInspector === 'function') {
+                window.openCardInspector(el.dataset.inspectCard);
+            }
+        });
+        delegateEvent(container, 'click', '[data-builder-action="set-commander"]', () => {
+            if (typeof window._setCommanderPrompt === 'function') window._setCommanderPrompt();
+        });
+        delegateEvent(container, 'click', '[data-qty-idx]', (_, btn) => {
+            const idx = parseInt(btn.dataset.qtyIdx, 10);
+            const delta = parseInt(btn.dataset.qtyDelta, 10);
+            if (!Number.isNaN(idx) && !Number.isNaN(delta) && typeof window._modifyCardQty === 'function') {
+                window._modifyCardQty(idx, delta);
+            }
+        });
+        delegateEvent(container, 'click', '[data-remove-idx]', (_, btn) => {
+            const idx = parseInt(btn.dataset.removeIdx, 10);
+            if (!Number.isNaN(idx) && typeof window._removeCard === 'function') {
+                window._removeCard(idx);
+            }
+        });
         attachSearchEvents();
     }
 
@@ -754,15 +792,15 @@ export function initDeckBuilderModule(utils, state) {
                                 <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,0.02); padding: 6px 10px; border-radius: 4px;">
                                     <div style="display: flex; align-items: center; gap: 6px; overflow: hidden;">
                                         <span style="font-weight: bold; color: var(--gold); font-size: 0.85rem;">${item.card.qty || 1}x</span>
-                                        <span style="color: #ddd; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;" onclick="window.openCardInspector('${sanitizeHTML(item.card.name)}')">
-                                            ${sanitizeHTML(item.card.name)}
+                                        <span style="color: #ddd; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;" data-inspect-card="${escapeHtml(item.card.name)}">
+                                            ${escapeHtml(item.card.name)}
                                         </span>
                                         ${isGC ? `<span title="Official WotC Game Changer" style="font-size:0.7rem;">⚠️</span>` : ''}
                                     </div>
                                     <div style="display: flex; align-items: center; gap: 4px;">
-                                        <button onclick="window._modifyCardQty(${item.idx}, 1)" style="padding: 2px 6px; background: #333; border: none; color: white; border-radius: 2px; cursor: pointer;">+</button>
-                                        <button onclick="window._modifyCardQty(${item.idx}, -1)" style="padding: 2px 6px; background: #333; border: none; color: white; border-radius: 2px; cursor: pointer;">-</button>
-                                        <button onclick="window._removeCard(${item.idx})" style="padding: 2px 6px; background: rgba(239,68,68,0.2); border: 1px solid #ef4444; color: #ef4444; border-radius: 2px; cursor: pointer;">✕</button>
+                                        <button type="button" data-qty-idx="${item.idx}" data-qty-delta="1" style="padding: 2px 6px; background: #333; border: none; color: white; border-radius: 2px; cursor: pointer;">+</button>
+                                        <button type="button" data-qty-idx="${item.idx}" data-qty-delta="-1" style="padding: 2px 6px; background: #333; border: none; color: white; border-radius: 2px; cursor: pointer;">-</button>
+                                        <button type="button" data-remove-idx="${item.idx}" style="padding: 2px 6px; background: rgba(239,68,68,0.2); border: 1px solid #ef4444; color: #ef4444; border-radius: 2px; cursor: pointer;">✕</button>
                                     </div>
                                 </div>
                             `;
@@ -894,8 +932,8 @@ export function initDeckBuilderModule(utils, state) {
                         const names = data.data || [];
                         if (names.length > 0) {
                             dropdown.innerHTML = names.slice(0, 8).map(name => `
-                                <div style="padding: 8px 14px; border-bottom: 1px solid #222; cursor: pointer; color: white;" onmouseover="this.style.background='#222'" onmouseout="this.style.background='transparent'" onclick="window._selectCardFromSearch('${sanitizeHTML(name)}')">
-                                    ${sanitizeHTML(name)}
+                                <div class="deck-search-result-row" style="padding: 8px 14px; border-bottom: 1px solid #222; cursor: pointer; color: white;" data-search-card="${escapeHtml(name)}">
+                                    ${escapeHtml(name)}
                                 </div>
                             `).join('');
                             dropdown.style.display = 'block';
@@ -905,6 +943,18 @@ export function initDeckBuilderModule(utils, state) {
                     }
                 } catch(e) { console.warn("Scryfall autocomplete failed:", e); }
             }, 250);
+        });
+
+        delegateEvent(dropdown, 'click', '[data-search-card]', (_, el) => {
+            if (typeof window._selectCardFromSearch === 'function') {
+                window._selectCardFromSearch(el.dataset.searchCard);
+            }
+        });
+        delegateEvent(dropdown, 'mouseover', '[data-search-card]', (_, el) => {
+            el.style.background = '#222';
+        });
+        delegateEvent(dropdown, 'mouseout', '[data-search-card]', (_, el) => {
+            el.style.background = 'transparent';
         });
 
         document.getElementById('deckSearchAddBtn').onclick = () => {

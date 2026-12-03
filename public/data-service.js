@@ -1,4 +1,4 @@
-import { db } from './firebase-setup.js?v=12.2';
+import { db } from './firebase-setup.js?v=12.3';
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 
 let localArchives = null;
@@ -69,13 +69,21 @@ export async function getArchives() {
         return localArchives;
     }
 
-    const snap = await get(ref(db, 'global_archives/cards'));
-    if (snap.exists()) {
-        let rawData = snap.val();
-        localArchives = Array.isArray(rawData) ? rawData : Object.values(rawData);
-        localArchives = localArchives.filter(card => card !== null && card !== undefined);
-        saveCachedArchives(localArchives);
-        return localArchives;
+    try {
+        const snap = await get(ref(db, 'global_archives/cards'));
+        if (snap.exists()) {
+            let rawData = snap.val();
+            if (!rawData || typeof rawData !== 'object') {
+                return null;
+            }
+            localArchives = Array.isArray(rawData) ? rawData : Object.values(rawData);
+            localArchives = localArchives.filter(card => card !== null && card !== undefined);
+            saveCachedArchives(localArchives);
+            return localArchives;
+        }
+    } catch (e) {
+        console.warn('Failed to fetch global archives:', e);
+        return null;
     }
     return null;
 }

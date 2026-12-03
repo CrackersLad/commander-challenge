@@ -1,7 +1,10 @@
 // Pod Meta & Deck Scouting Radar ("The War Room")
+import { auth, functions } from './firebase-setup.js?v=12.3';
+import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.3';
 
 export function initWarRoom(db, state, utils) {
-    const { playSound, sanitizeHTML } = utils;
+    const { playSound, showToast } = utils;
 
     if (!document.getElementById('warRoomModal')) {
         const modal = document.createElement('div');
@@ -9,7 +12,7 @@ export function initWarRoom(db, state, utils) {
         modal.className = 'war-room-overlay';
         modal.style.display = 'none';
         modal.innerHTML = `
-            <div class="war-room-backdrop" onclick="window.closeWarRoom()"></div>
+            <div class="war-room-backdrop" data-action="close-war-room"></div>
             <div class="war-room-container">
                 <div class="war-room-header">
                     <div style="display:flex; align-items:center; gap:10px;">
@@ -19,7 +22,7 @@ export function initWarRoom(db, state, utils) {
                             <p class="war-room-subtitle">Pod Meta Radar & Head-to-Head Scouting</p>
                         </div>
                     </div>
-                    <button class="inspect-close-btn" onclick="window.closeWarRoom()" title="Close War Room">✕</button>
+                    <button type="button" class="inspect-close-btn" data-action="close-war-room" title="Close War Room">✕</button>
                 </div>
                 
                 <div class="war-room-body" id="warRoomContent">
@@ -28,6 +31,34 @@ export function initWarRoom(db, state, utils) {
             </div>
         `;
         document.body.appendChild(modal);
+
+        delegateEvent(modal, 'click', '[data-action]', async (_event, target) => {
+            const action = target.dataset.action;
+            if (action === 'close-war-room') {
+                closeWarRoom();
+                return;
+            }
+            if (action === 'inspect-card') {
+                const cardName = target.dataset.cardName;
+                if (cardName && typeof window.openCardInspector === 'function') {
+                    window.openCardInspector(cardName);
+                }
+                return;
+            }
+            if (action === 'reveal-blind-picks') {
+                if (!state?.currentRoom) return;
+                target.disabled = true;
+                try {
+                    const revealFn = httpsCallable(functions, 'revealBlindPicks');
+                    await revealFn({ roomId: state.currentRoom });
+                    if (showToast) showToast("Blind Draft revealed!", false, 3000, true);
+                    closeWarRoom();
+                } catch (err) {
+                    if (showToast) showToast(err?.message || "Failed to reveal blind picks.", true);
+                    target.disabled = false;
+                }
+            }
+        });
     }
 
     window.openWarRoom = (roomData) => openWarRoom(roomData, state, utils);
@@ -48,8 +79,11 @@ export function openWarRoom(roomData, state, utils) {
     const players = roomData.players || {};
     const settings = roomData.settings || {};
     const isBlind = settings.blindDraft === true;
-    const allLocked = Object.values(players).every(p => p.selected);
+    const isRevealed = settings.revealed === true;
+    const allLocked = isRevealed || (Object.values(players).length > 0 && Object.values(players).every(p => p.selected));
     const hideSecret = isBlind && !allLocked;
+    const uid = auth.currentUser?.uid || null;
+    const isRoomHost = Boolean(uid && roomData.hostUid === uid);
 
     const currSym = settings.currency === 'usd' ? '$' : '€';
     const maxBudget = settings.deckBudget !== undefined ? parseFloat(settings.deckBudget) : 50;
@@ -163,10 +197,13 @@ export function openWarRoom(roomData, state, utils) {
     // 3. Build Matrix Table Rows
     let rowsHtml = '';
     pList.forEach(([pId, p]) => {
-        const safeName = sanitizeHTML(p.name || 'Player');
-        const showCmdr = !hideSecret && p.selected;
-        const cmdrName = showCmdr ? sanitizeHTML(p.selected) : (p.selected ? '🔒 Hidden (Blind Draft)' : 'Drafting...');
-        const cmdrArt = showCmdr ? (p.image || 'card_back.webp') : 'card_back.webp';
+        const safeName = escapeHtml(p.name || 'Player');
+        const showCmdr = !hideSecret && Boolean(p.selected);
+        const cmdrName = showCmdr
+            ? escapeHtml(p.selected)
+            : ((p.selected || p.blindLocked) ? '🔒 Hidden (Blind Draft)' : 'Drafting...');
+        const rawArt = showCmdr ? (p.image || 'card_back.webp') : 'card_back.webp';
+        const safeArt = safeHttpUrl(rawArt, 'card_back.webp', { allowRelative: true });
         
         let checkPrice = p.lockedDeckPrice !== undefined ? p.lockedDeckPrice : (p.deckPrice || 0);
         let isOverB = maxBudget !== 0 && checkPrice > maxBudget;
@@ -178,7 +215,7 @@ export function openWarRoom(roomData, state, utils) {
         let priceDisplay = p.deckPrice !== undefined ? `${currSym}${checkPrice.toFixed(2)}` : '--';
         if (isOverB) priceDisplay = `<span style="color:#ff4444; font-weight:bold;">${priceDisplay} ⚠️</span>`;
 
-        let bracketDisplay = p.deckBracket !== undefined && p.deckBracket !== null ? `Bracket ${p.deckBracket}` : '--';
+        let bracketDisplay = p.deckBracket !== undefined && p.deckBracket !== null ? `Bracket ${Number(p.deckBracket)}` : '--';
         if (isOverBrk) bracketDisplay = `<span style="color:#ff6666; font-weight:bold;">${bracketDisplay} ❌</span>`;
 
         let saltDisplay = p.deckSalt !== undefined && p.deckSalt !== null ? Number(p.deckSalt).toFixed(2) : '--';
@@ -187,20 +224,27 @@ export function openWarRoom(roomData, state, utils) {
         // Color pips
         let pipsHtml = '';
         if (showCmdr && p.selectedColors && p.selectedColors.length > 0) {
-            pipsHtml = p.selectedColors.map(c => `<span class="mana-symbol-pip sym-${String(c).toLowerCase()}">${c}</span>`).join(' ');
+            pipsHtml = p.selectedColors.map(c => {
+                const sc = escapeHtml(String(c));
+                return `<span class="mana-symbol-pip sym-${escapeHtml(String(c).toLowerCase())}">${sc}</span>`;
+            }).join(' ');
         } else if (showCmdr) {
             pipsHtml = `<span class="mana-symbol-pip sym-c">C</span>`;
         } else {
             pipsHtml = `<span style="color:#666;">?</span>`;
         }
 
+        const inspectAttrs = showCmdr
+            ? `data-action="inspect-card" data-card-name="${escapeHtml(p.selected)}" style="cursor:pointer;"`
+            : '';
+
         rowsHtml += `
             <div class="war-player-card">
                 <div class="war-player-left">
-                    <img src="${sanitizeHTML(cmdrArt)}" class="war-cmdr-thumb" alt="Commander" onclick="${showCmdr ? `window.openCardInspector('${sanitizeHTML(p.selected)}')` : ''}">
+                    <img src="${escapeHtml(safeArt)}" class="war-cmdr-thumb" alt="Commander" ${inspectAttrs}>
                     <div>
                         <div class="war-player-name">${safeName} ${p.isHost ? '👑' : ''}</div>
-                        <div class="war-cmdr-name" onclick="${showCmdr ? `window.openCardInspector('${sanitizeHTML(p.selected)}')` : ''}">${cmdrName}</div>
+                        <div class="war-cmdr-name" ${inspectAttrs}>${cmdrName}</div>
                         <div class="war-pips-row">${pipsHtml}</div>
                     </div>
                 </div>
@@ -226,9 +270,16 @@ export function openWarRoom(roomData, state, utils) {
         `;
     });
 
+    const revealBarHtml = (isRoomHost && hideSecret) ? `
+        <div style="margin-bottom: 15px; display: flex; justify-content: flex-end;">
+            <button type="button" class="select-btn" data-action="reveal-blind-picks" style="padding: 8px 16px; font-size: 0.9rem;">🎭 Reveal Blind Picks</button>
+        </div>
+    ` : '';
+
     const contentEl = document.getElementById('warRoomContent');
     if (contentEl) {
         contentEl.innerHTML = `
+            ${revealBarHtml}
             <!-- Top Metric Gauges -->
             <div class="war-metrics-grid">
                 <div class="war-metric-tile">
@@ -249,7 +300,7 @@ export function openWarRoom(roomData, state, utils) {
                     <span class="war-metric-icon">🧂</span>
                     <div>
                         <div class="war-metric-val">${avgSalt}</div>
-                        <div class="war-metric-lbl">Pod Salt Index ${saltiestPlayer ? `(Top: ${sanitizeHTML(saltiestPlayer)})` : ''}</div>
+                        <div class="war-metric-lbl">Pod Salt Index ${saltiestPlayer ? `(Top: ${escapeHtml(saltiestPlayer)})` : ''}</div>
                     </div>
                 </div>
                 <div class="war-metric-tile">

@@ -1,57 +1,173 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.2';
-import { ref, get, remove, update, increment } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
+import { auth, functions } from './firebase-setup.js?v=12.3';
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
+import { setSafeText, delegateEvent } from './security-utils.js?v=12.3';
+
+let activeAdminSwitchView = null;
+let adminAuthListenerBound = false;
+
+function extractPushInfo(uData) {
+    const platforms = new Set();
+    let tokenCount = 0;
+
+    if (Array.isArray(uData?.pushPlatforms)) {
+        uData.pushPlatforms.forEach((p) => {
+            if (typeof p === 'string' && p.trim()) platforms.add(p.trim());
+        });
+    } else if (typeof uData?.pushPlatforms === 'string' && uData.pushPlatforms.trim()) {
+        uData.pushPlatforms.split(',').forEach((p) => {
+            if (p.trim()) platforms.add(p.trim());
+        });
+    }
+
+    if (typeof uData?.fcmTokenCount === 'number' && uData.fcmTokenCount > 0) {
+        tokenCount = uData.fcmTokenCount;
+    }
+
+    const rawTokens = uData?.fcmTokens;
+    if (rawTokens && typeof rawTokens === 'object' && !Array.isArray(rawTokens)) {
+        if (typeof rawTokens.count === 'number' || Array.isArray(rawTokens.platforms) || rawTokens.redacted === true) {
+            if (typeof rawTokens.count === 'number') {
+                tokenCount = Math.max(tokenCount, rawTokens.count);
+            }
+            if (Array.isArray(rawTokens.platforms)) {
+                rawTokens.platforms.forEach((p) => {
+                    if (typeof p === 'string' && p.trim()) platforms.add(p.trim());
+                });
+            }
+        } else {
+            const entries = Object.values(rawTokens);
+            if (entries.length > 0) {
+                tokenCount = Math.max(tokenCount, entries.length);
+                entries.forEach((v) => {
+                    platforms.add(typeof v === 'string' && v.trim() ? v.trim() : 'Legacy');
+                });
+            }
+        }
+    }
+
+    const hasPush = Boolean(uData?.hasPushTokens) || tokenCount > 0 || platforms.size > 0;
+    let pushDisplay = 'None ❌';
+    if (hasPush) {
+        if (platforms.size > 0) {
+            pushDisplay = Array.from(platforms)
+                .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+                .join(', ') + ' ✅';
+        } else {
+            pushDisplay = `Configured (${tokenCount || 1}) ✅`;
+        }
+    }
+    return { hasPush, pushDisplay };
+}
+
+function createEl(tag, opts = {}) {
+    const el = document.createElement(tag);
+    if (opts.id) el.id = opts.id;
+    if (opts.className) el.className = opts.className;
+    if (opts.type) el.type = opts.type;
+    if (opts.style) el.style.cssText = opts.style;
+    if (opts.title !== undefined) el.title = String(opts.title);
+    if (opts.text !== undefined) setSafeText(el, opts.text);
+    if (opts.dataset) {
+        Object.entries(opts.dataset).forEach(([k, v]) => {
+            el.dataset[k] = String(v);
+        });
+    }
+    return el;
+}
 
 export function initAdminModule(utils) {
-    const { showToast, switchView, getRoomCreationTime, sanitizeHTML, playSound } = utils;
+    const { showToast, switchView, getRoomCreationTime, playSound } = utils;
+    activeAdminSwitchView = switchView;
+
+    if (!adminAuthListenerBound) {
+        adminAuthListenerBound = true;
+        window.addEventListener('global-auth-changed', (e) => {
+            const user = e?.detail?.user;
+            if (!user || user.isAnonymous) {
+                document.getElementById('adminStats')?.replaceChildren();
+                document.getElementById('adminRoomList')?.replaceChildren();
+                if (document.getElementById('view-admin')?.classList.contains('active') && typeof activeAdminSwitchView === 'function') {
+                    activeAdminSwitchView('view-landing', false);
+                }
+            }
+        });
+    }
+
+    const syncBtn = document.getElementById('syncArchivesBtn');
+    if (syncBtn) {
+        syncBtn.onclick = () => window.adminSyncArchives();
+    }
+    const pruneBtn = document.getElementById('pruneRoomsBtn');
+    if (pruneBtn) {
+        pruneBtn.onclick = () => window.adminPruneRooms();
+    }
+    const exitBtn = document.getElementById('exitAdminBtn');
+    if (exitBtn) {
+        exitBtn.onclick = () => window.location.reload();
+    }
+
+    const listDivRef = document.getElementById('adminRoomList');
+    if (listDivRef) {
+        delegateEvent(listDivRef, 'click', 'button[data-action]', (_event, btn) => {
+            const action = btn.dataset.action;
+            if (action === 'tab-rooms') return window.switchAdminTab('rooms');
+            if (action === 'tab-users') return window.switchAdminTab('users');
+            if (action === 'view-room') return window.adminViewRoom(btn.dataset.roomCode);
+            if (action === 'delete-room') return window.adminDeleteRoom(btn.dataset.roomCode);
+            if (action === 'ping-user') return window.adminTestPing(btn.dataset.uid, btn);
+            if (action === 'wipe-tokens') return window.adminClearTokens(btn.dataset.uid);
+        });
+    }
 
     window.enterAdminMode = async () => {
         const user = auth.currentUser;
-        if(user) {
-            try {
-                const checkAdminFn = httpsCallable(functions, 'checkAdminStatus');
-                const result = await checkAdminFn();
-                const isAdmin = result.data.isAdmin;
+        if (!user || user.isAnonymous) {
+            showToast("Access Denied: You must sign in with a linked account to access Admin Mode.", true);
+            return;
+        }
 
-                if (isAdmin) {
-                    switchView('view-admin');
-                    initAdmin();
-                } else {
-                    showToast("Access Denied: You do not have Admin privileges.", true);
-                }
-            } catch (e) {
-                console.error("Admin check failed:", e);
-                showToast("Error checking admin status.", true);
+        try {
+            const checkAdminFn = httpsCallable(functions, 'checkAdminStatus');
+            const result = await checkAdminFn();
+            const isAdmin = result?.data?.isAdmin === true;
+
+            if (isAdmin) {
+                switchView('view-admin');
+                initAdmin();
+            } else {
+                showToast("Access Denied: You do not have Admin privileges.", true);
             }
-        } else {
-            showToast("Access Denied: You must be logged in to access Admin Mode.", true);
+        } catch (e) {
+            console.error("Admin check failed:", e);
+            showToast("Error checking admin status.", true);
         }
     };
 
-    window.adminTestPing = async (targetUid) => {
+    window.adminTestPing = async (targetUid, btnEl = null) => {
         playSound('sfx-click');
-        const btn = document.getElementById(`ping-btn-${targetUid}`);
+        const btn = btnEl || Array.from(document.querySelectorAll('#adminRoomList button[data-action="ping-user"]'))
+            .find((b) => b.dataset.uid === targetUid) || null;
         if (btn) {
-            btn.innerText = "Sending...";
+            setSafeText(btn, "Sending...");
             btn.disabled = true;
         }
-        
+
         try {
             const pingFn = httpsCallable(functions, 'adminTestPing');
             const res = await pingFn({ targetUid: targetUid });
-            showToast(`Test ping sent! (${res.data.debug || 'OK'})`, false, 6000, true);
+            showToast(`Test ping sent! (${res?.data?.debug || 'OK'})`, false, 6000, true);
         } catch (e) {
             showToast("Ping failed: " + e.message, true);
         } finally {
             if (btn) {
-                btn.innerText = "🔔 Ping";
+                setSafeText(btn, "🔔 Ping");
                 btn.disabled = false;
             }
         }
     };
 
     window.adminClearTokens = async (targetUid) => {
-        if(confirm(`Wipe all push notification tokens for this user?`)) {
+        if (confirm(`Wipe all push notification tokens for this user?`)) {
             playSound('sfx-click');
             try {
                 const wipeFn = httpsCallable(functions, 'adminClearTokens');
@@ -67,106 +183,254 @@ export function initAdminModule(utils) {
     async function initAdmin() {
         const listDiv = document.getElementById('adminRoomList');
         const statsDiv = document.getElementById('adminStats');
-        listDiv.innerHTML = '<p style="color:var(--gold); animation: blink 1s infinite;">Fetching global archives...</p>';
-        
+        if (!listDiv) return;
+
+        delegateEvent(listDiv, 'click', 'button[data-action]', (_event, btn) => {
+            const action = btn.dataset.action;
+            if (action === 'tab-rooms') return window.switchAdminTab('rooms');
+            if (action === 'tab-users') return window.switchAdminTab('users');
+            if (action === 'view-room') return window.adminViewRoom(btn.dataset.roomCode);
+            if (action === 'delete-room') return window.adminDeleteRoom(btn.dataset.roomCode);
+            if (action === 'ping-user') return window.adminTestPing(btn.dataset.uid, btn);
+            if (action === 'wipe-tokens') return window.adminClearTokens(btn.dataset.uid);
+        });
+
+        const loadingP = createEl('p', {
+            style: 'color:var(--gold); animation: blink 1s infinite;',
+            text: 'Fetching global archives...'
+        });
+        listDiv.replaceChildren(loadingP);
+
         try {
             const getAdminDataFn = httpsCallable(functions, 'getAdminData');
             const result = await getAdminDataFn();
-            const { rooms, stats, users } = result.data;
-            
+            const rooms = (result?.data?.rooms && typeof result.data.rooms === 'object') ? result.data.rooms : {};
+            const stats = (result?.data?.stats && typeof result.data.stats === 'object') ? result.data.stats : {};
+            const users = (result?.data?.users && typeof result.data.users === 'object') ? result.data.users : {};
+
             if (statsDiv) {
-                statsDiv.innerHTML = `
-                    <div style="display: flex; justify-content: space-around; text-align: center;">
-                        <div><strong>Total Players:</strong><br><span style="color:var(--gold); font-size:1.2rem;">${stats.totalPlayers || 0}</span></div>
-                        <div><strong>Active Rooms:</strong><br><span style="color:var(--gold); font-size:1.2rem;">${stats.activeRooms || 0}</span></div>
-                        <div><strong>Cmdrs Rolled:</strong><br><span style="color:var(--gold); font-size:1.2rem;">${stats.commandersRolled || 0}</span></div>
-                        <div><strong>Linked Users:</strong><br><span style="color:var(--gold); font-size:1.2rem;">${Object.keys(users).length}</span></div>
-                    </div>
-                `;
+                const statsRow = createEl('div', {
+                    style: 'display: flex; justify-content: space-around; text-align: center;'
+                });
+                const statItems = [
+                    ['Total Players:', Number(stats.totalPlayers) || 0],
+                    ['Active Rooms:', Number(stats.activeRooms) || 0],
+                    ['Cmdrs Rolled:', Number(stats.commandersRolled) || 0],
+                    ['Linked Users:', Object.keys(users).length]
+                ];
+                statItems.forEach(([labelText, valueNum]) => {
+                    const box = createEl('div');
+                    const strong = createEl('strong', { text: labelText });
+                    const br = document.createElement('br');
+                    const valSpan = createEl('span', {
+                        style: 'color:var(--gold); font-size:1.2rem;',
+                        text: String(valueNum)
+                    });
+                    box.append(strong, br, valSpan);
+                    statsRow.appendChild(box);
+                });
+                statsDiv.replaceChildren(statsRow);
             }
 
-            let html = `
-                <div style="display:flex; gap:10px; margin-bottom:20px; justify-content:center;">
-                    <button id="btnTabRooms" onclick="window.switchAdminTab('rooms')" class="select-btn" style="flex:1; padding:10px; background:var(--gold); color:black; border:1px solid var(--gold); font-weight:bold;">Active Rooms</button>
-                    <button id="btnTabUsers" onclick="window.switchAdminTab('users')" class="select-btn" style="flex:1; padding:10px; background:#222; color:white; border:1px solid var(--gold); font-weight:bold;">Linked Users</button>
-                </div>
-                <div id="contentRooms" style="display:block; width:100%; overflow-x:auto; padding-bottom:15px;">
-            `;
+            const frag = document.createDocumentFragment();
 
-            if (Object.keys(rooms).length === 0) {
-                html += "<p>No active challenges found.</p>";
+            const tabsRow = createEl('div', {
+                style: 'display:flex; gap:10px; margin-bottom:20px; justify-content:center;'
+            });
+            const btnTabRooms = createEl('button', {
+                id: 'btnTabRooms',
+                type: 'button',
+                className: 'select-btn',
+                style: 'flex:1; padding:10px; background:var(--gold); color:black; border:1px solid var(--gold); font-weight:bold;',
+                text: 'Active Rooms',
+                dataset: { action: 'tab-rooms' }
+            });
+            const btnTabUsers = createEl('button', {
+                id: 'btnTabUsers',
+                type: 'button',
+                className: 'select-btn',
+                style: 'flex:1; padding:10px; background:#222; color:white; border:1px solid var(--gold); font-weight:bold;',
+                text: 'Linked Users',
+                dataset: { action: 'tab-users' }
+            });
+            tabsRow.append(btnTabRooms, btnTabUsers);
+            frag.appendChild(tabsRow);
+
+            const contentRooms = createEl('div', {
+                id: 'contentRooms',
+                style: 'display:block; width:100%; overflow-x:auto; padding-bottom:15px;'
+            });
+
+            const roomEntries = Object.entries(rooms);
+            if (roomEntries.length === 0) {
+                contentRooms.appendChild(createEl('p', { text: 'No active challenges found.' }));
             } else {
-                html += `<table style="width:100%; border-collapse: collapse; color: #ccc; font-size: 0.9rem;">
-                    <thead><tr style="border-bottom: 1px solid #444; text-align:left; color:var(--gold); font-family:Cinzel;">
-                        <th style="padding:10px;">Code</th><th style="padding:10px;">Created</th><th style="padding:10px;">Host</th>
-                        <th style="padding:10px;">Players</th><th style="padding:10px;">Status</th><th style="padding:10px; text-align:center;">Action</th>
-                    </tr></thead><tbody>`;
+                const table = createEl('table', {
+                    style: 'width:100%; border-collapse: collapse; color: #ccc; font-size: 0.9rem;'
+                });
+                const thead = createEl('thead');
+                const headRow = createEl('tr', {
+                    style: 'border-bottom: 1px solid #444; text-align:left; color:var(--gold); font-family:Cinzel;'
+                });
+                ['Code', 'Created', 'Host', 'Players', 'Status', 'Action'].forEach((col, idx) => {
+                    headRow.appendChild(createEl('th', {
+                        style: idx === 5 ? 'padding:10px; text-align:center;' : 'padding:10px;',
+                        text: col
+                    }));
+                });
+                thead.appendChild(headRow);
+                table.appendChild(thead);
 
-                const sortedRooms = Object.entries(rooms).sort(([, a], [, b]) => {
-                    const timeA = getRoomCreationTime(a) || 0; const timeB = getRoomCreationTime(b) || 0; return timeB - timeA;
+                const tbody = createEl('tbody');
+                const sortedRooms = roomEntries.sort(([, a], [, b]) => {
+                    const timeA = getRoomCreationTime(a) || 0;
+                    const timeB = getRoomCreationTime(b) || 0;
+                    return timeB - timeA;
                 });
 
                 sortedRooms.forEach(([code, data]) => {
-                    if (!data.settings) return; // Skip ghost rooms in Admin view
+                    if (!data || !data.settings) return;
                     const cTime = getRoomCreationTime(data);
-                    const dateStr = cTime ? new Date(cTime).toLocaleDateString() + ' ' + new Date(cTime).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : "Unknown";
-                    const players = data.players || {};
+                    const dateStr = cTime
+                        ? new Date(cTime).toLocaleDateString() + ' ' + new Date(cTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                        : 'Unknown';
+                    const players = (data.players && typeof data.players === 'object') ? data.players : {};
+                    const playerValues = Object.values(players);
                     const pCount = Object.keys(players).length;
-                    const host = Object.values(players).find(p => p.isHost)?.name || "Unknown";
-                    const status = data.settings?.status || "waiting";
-                    const playersList = Object.values(players).map(p => p.name).join(", ");
+                    const host = playerValues.find(p => p && p.isHost)?.name || 'Unknown';
+                    const status = String(data.settings?.status || 'waiting');
+                    const playersList = playerValues.map(p => (p && p.name !== undefined && p.name !== null) ? String(p.name) : '').filter(Boolean).join(', ');
 
-                    html += `<tr style="border-bottom: 1px solid #222;">
-                        <td style="padding:10px; font-weight:bold; color:#fff;" title="Players: ${sanitizeHTML(playersList)}">${sanitizeHTML(code)}</td><td style="padding:10px; color:#888;">${dateStr}</td>
-                        <td style="padding:10px;">${sanitizeHTML(host)}</td><td style="padding:10px;">${pCount}/6</td>
-                        <td style="padding:10px; text-transform:capitalize;">${status}</td>
-                        <td style="padding:10px; text-align:center;">
-                            <button onclick="window.adminViewRoom('${code}')" style="padding:5px 10px; font-size:0.75rem; background:transparent; border:1px solid var(--gold); color:var(--gold); margin-right:5px;">Inspect</button>
-                            <button onclick="window.adminDeleteRoom('${code}')" style="padding:5px 10px; font-size:0.75rem; background:transparent; border:1px solid #ff4444; color:#ff9999;">Delete</button>
-                        </td>
-                    </tr>`;
+                    const tr = createEl('tr', { style: 'border-bottom: 1px solid #222;' });
+                    tr.appendChild(createEl('td', {
+                        style: 'padding:10px; font-weight:bold; color:#fff;',
+                        title: 'Players: ' + playersList,
+                        text: code
+                    }));
+                    tr.appendChild(createEl('td', {
+                        style: 'padding:10px; color:#888;',
+                        text: dateStr
+                    }));
+                    tr.appendChild(createEl('td', {
+                        style: 'padding:10px;',
+                        text: host
+                    }));
+                    tr.appendChild(createEl('td', {
+                        style: 'padding:10px;',
+                        text: `${pCount}/6`
+                    }));
+                    tr.appendChild(createEl('td', {
+                        style: 'padding:10px; text-transform:capitalize;',
+                        text: status
+                    }));
+
+                    const actionTd = createEl('td', { style: 'padding:10px; text-align:center;' });
+                    const inspectBtn = createEl('button', {
+                        type: 'button',
+                        style: 'padding:5px 10px; font-size:0.75rem; background:transparent; border:1px solid var(--gold); color:var(--gold); margin-right:5px;',
+                        text: 'Inspect',
+                        dataset: { action: 'view-room', roomCode: code }
+                    });
+                    const deleteBtn = createEl('button', {
+                        type: 'button',
+                        style: 'padding:5px 10px; font-size:0.75rem; background:transparent; border:1px solid #ff4444; color:#ff9999;',
+                        text: 'Delete',
+                        dataset: { action: 'delete-room', roomCode: code }
+                    });
+                    actionTd.append(inspectBtn, deleteBtn);
+                    tr.appendChild(actionTd);
+                    tbody.appendChild(tr);
                 });
-                html += `</tbody></table>`;
-            }
-            html += `</div>`;
 
-            html += `<div id="contentUsers" style="display:none; width:100%; overflow-x:auto; padding-bottom:15px;">`;
-            if (Object.keys(users).length === 0) {
-                html += "<p>No linked users found.</p>";
+                table.appendChild(tbody);
+                contentRooms.appendChild(table);
+            }
+            frag.appendChild(contentRooms);
+
+            const contentUsers = createEl('div', {
+                id: 'contentUsers',
+                style: 'display:none; width:100%; overflow-x:auto; padding-bottom:15px;'
+            });
+
+            const userEntries = Object.entries(users);
+            if (userEntries.length === 0) {
+                contentUsers.appendChild(createEl('p', { text: 'No linked users found.' }));
             } else {
-                html += `<table style="width:100%; border-collapse: collapse; color: #ccc; font-size: 0.9rem;">
-                    <thead><tr style="border-bottom: 1px solid #444; text-align:left; color:var(--gold); font-family:Cinzel;">
-                        <th style="padding:10px;">User ID</th><th style="padding:10px;">Name</th><th style="padding:10px;">Linked Via</th><th style="padding:10px;">Total Wins</th><th style="padding:10px;">Push Alerts</th>
-                    </tr></thead><tbody>`;
-                
-                Object.entries(users).forEach(([uid, uData]) => {
-                    const name = uData.profile?.nickname || "Unknown";
-                    const provider = uData.profile?.provider || "Unknown";
-                    const wins = uData.stats?.wins || 0;
-                    
-                    const fcmTokens = uData.fcmTokens || {};
-                    const tokenPlatforms = Object.values(fcmTokens).map(v => typeof v === 'string' ? v : 'Legacy');
-                    const platformsSet = new Set(tokenPlatforms);
-                    
-                    let pushDisplay = "None ❌";
-                    if (Object.keys(fcmTokens).length > 0) {
-                        pushDisplay = Array.from(platformsSet).map(p => p.charAt(0).toUpperCase() + p.slice(1)).join(', ') + " ✅";
-                    }
-                    
-                    const hasPush = Object.keys(fcmTokens).length > 0;
-                    const pingBtn = hasPush ? `<br><button id="ping-btn-${uid}" class="auth-sm-btn" onclick="window.adminTestPing('${uid}')" style="margin-top:5px; color:var(--gold); border-color:var(--gold);">🔔 Ping</button>
-                    <button class="auth-sm-btn" onclick="window.adminClearTokens('${uid}')" style="margin-top:5px; color:#ff9999; border-color:#ff4444;">Wipe</button>` : '';
-                    
-                    html += `<tr style="border-bottom: 1px solid #222;">
-                        <td style="padding:10px; font-family:monospace; font-size:0.8rem; color:#888;">${sanitizeHTML(uid)}</td><td style="padding:10px; color:#fff; font-weight:bold;">${sanitizeHTML(name)}</td><td style="padding:10px; color:#aaa;">${sanitizeHTML(provider)}</td><td style="padding:10px;">${wins}</td><td style="padding:10px;">${pushDisplay}${pingBtn}</td>
-                    </tr>`;
+                const uTable = createEl('table', {
+                    style: 'width:100%; border-collapse: collapse; color: #ccc; font-size: 0.9rem;'
                 });
-                html += `</tbody></table>`;
-            }
-            html += `</div>`;
+                const uThead = createEl('thead');
+                const uHeadRow = createEl('tr', {
+                    style: 'border-bottom: 1px solid #444; text-align:left; color:var(--gold); font-family:Cinzel;'
+                });
+                ['User ID', 'Name', 'Linked Via', 'Total Wins', 'Push Alerts'].forEach((col) => {
+                    uHeadRow.appendChild(createEl('th', { style: 'padding:10px;', text: col }));
+                });
+                uThead.appendChild(uHeadRow);
+                uTable.appendChild(uThead);
 
-            listDiv.innerHTML = html;
-        } catch (e) { listDiv.innerHTML = `<p style="color:#ff4444;">Error loading rooms: ${e.message}</p>`; }
+                const uTbody = createEl('tbody');
+                userEntries.forEach(([uid, uData]) => {
+                    const name = uData?.profile?.nickname || 'Unknown';
+                    const provider = uData?.profile?.provider || 'Unknown';
+                    const wins = Number(uData?.stats?.wins) || 0;
+                    const { hasPush, pushDisplay } = extractPushInfo(uData);
+
+                    const tr = createEl('tr', { style: 'border-bottom: 1px solid #222;' });
+                    tr.appendChild(createEl('td', {
+                        style: 'padding:10px; font-family:monospace; font-size:0.8rem; color:#888;',
+                        text: uid
+                    }));
+                    tr.appendChild(createEl('td', {
+                        style: 'padding:10px; color:#fff; font-weight:bold;',
+                        text: name
+                    }));
+                    tr.appendChild(createEl('td', {
+                        style: 'padding:10px; color:#aaa;',
+                        text: provider
+                    }));
+                    tr.appendChild(createEl('td', {
+                        style: 'padding:10px;',
+                        text: String(wins)
+                    }));
+
+                    const pushTd = createEl('td', { style: 'padding:10px;' });
+                    pushTd.appendChild(document.createTextNode(pushDisplay));
+                    if (hasPush) {
+                        pushTd.appendChild(document.createElement('br'));
+                        const pingBtn = createEl('button', {
+                            type: 'button',
+                            className: 'auth-sm-btn',
+                            style: 'margin-top:5px; color:var(--gold); border-color:var(--gold);',
+                            text: '🔔 Ping',
+                            dataset: { action: 'ping-user', uid }
+                        });
+                        const wipeBtn = createEl('button', {
+                            type: 'button',
+                            className: 'auth-sm-btn',
+                            style: 'margin-top:5px; margin-left:4px; color:#ff9999; border-color:#ff4444;',
+                            text: 'Wipe',
+                            dataset: { action: 'wipe-tokens', uid }
+                        });
+                        pushTd.append(pingBtn, wipeBtn);
+                    }
+                    tr.appendChild(pushTd);
+                    uTbody.appendChild(tr);
+                });
+
+                uTable.appendChild(uTbody);
+                contentUsers.appendChild(uTable);
+            }
+            frag.appendChild(contentUsers);
+
+            listDiv.replaceChildren(frag);
+        } catch (e) {
+            const errP = createEl('p', {
+                style: 'color:#ff4444;',
+                text: `Error loading rooms: ${e?.message || 'Unknown error'}`
+            });
+            listDiv.replaceChildren(errP);
+        }
     }
 
     window.switchAdminTab = (tab) => {
@@ -174,7 +438,7 @@ export function initAdminModule(utils) {
         const btnUsers = document.getElementById('btnTabUsers');
         const contentRooms = document.getElementById('contentRooms');
         const contentUsers = document.getElementById('contentUsers');
-        
+
         if (!btnRooms || !btnUsers || !contentRooms || !contentUsers) return;
 
         if (tab === 'rooms') {
@@ -191,11 +455,12 @@ export function initAdminModule(utils) {
     };
 
     window.adminDeleteRoom = async (code) => {
-        if(confirm(`⚠️ WARNING ⚠️\n\nAre you sure you want to PERMANENTLY DELETE room "${code}"?\nThis cannot be undone.`)) {
+        if (confirm(`⚠️ WARNING ⚠️\n\nAre you sure you want to PERMANENTLY DELETE room "${code}"?\nThis cannot be undone.`)) {
             try {
                 const deleteFn = httpsCallable(functions, 'adminDeleteRoom');
                 await deleteFn({ roomId: code });
-                showToast(`Room ${code} wiped from archives.`, false, 3000, true); initAdmin(); 
+                showToast(`Room ${code} wiped from archives.`, false, 3000, true);
+                initAdmin();
             } catch (e) {
                 showToast("Delete failed: " + e.message, true);
             }
@@ -203,55 +468,64 @@ export function initAdminModule(utils) {
     };
 
     window.adminSyncArchives = async () => {
-        if(!confirm(`⚠️ WARNING ⚠️\n\nManually trigger the full EDHREC/Scryfall scrape?\nThis may take up to 5 minutes.`)) return;
+        if (!confirm(`⚠️ WARNING ⚠️\n\nManually trigger the full EDHREC/Scryfall scrape?\nThis may take up to 5 minutes.`)) return;
         const btn = document.getElementById('syncArchivesBtn');
-        if (btn) { btn.disabled = true; btn.innerHTML = '<span class="mana-spinner"></span> Syncing...'; }
+        if (btn) {
+            btn.disabled = true;
+            const spinner = createEl('span', { className: 'mana-spinner' });
+            btn.replaceChildren(spinner, document.createTextNode(' Syncing...'));
+        }
         showToast("Manual archive sync started. Please wait...", false, 5000);
         try {
             const syncFn = httpsCallable(functions, 'manualArchiveSync');
             await syncFn();
             showToast("Archives synced successfully!", false, 3000, true);
             initAdmin();
-        } catch(e) {
+        } catch (e) {
             showToast("Sync failed: " + e.message, true);
         } finally {
-            if (btn) { btn.disabled = false; btn.innerHTML = "Sync Archives"; }
+            if (btn) {
+                btn.disabled = false;
+                setSafeText(btn, "Sync Archives");
+            }
         }
     };
 
     window.adminPruneRooms = async () => {
-        if(!confirm(`⚠️ WARNING ⚠️\n\nPrune all abandoned rooms (0 players) and stale rooms older than 30 days?`)) return;
+        if (!confirm(`⚠️ WARNING ⚠️\n\nPrune all abandoned rooms (0 players) and stale rooms older than 30 days?`)) return;
         try {
             const pruneFn = httpsCallable(functions, 'adminPruneRooms');
             const result = await pruneFn();
-            const deletedCount = result.data.deletedCount;
+            const deletedCount = result?.data?.deletedCount || 0;
             if (deletedCount > 0) {
                 showToast(`Pruned ${deletedCount} abandoned/old rooms.`, false, 3000, true);
                 initAdmin();
             } else {
                 showToast("No abandoned rooms found.", false, 3000, true);
             }
-        } catch(e) { showToast("Prune failed: " + e.message, true); }
+        } catch (e) {
+            showToast("Prune failed: " + e.message, true);
+        }
     };
 
     window.adminViewRoom = async (code) => {
         try {
             const viewFn = httpsCallable(functions, 'adminViewRoom');
             const result = await viewFn({ roomId: code });
-            const data = result.data.room;
+            const data = result?.data?.room;
             if (!data) return showToast("Room not found.", true);
-            
+
             let details = `Room: ${code}\nStatus: ${data.settings?.status}\nFormat: ${data.settings?.draftFormat}\n\nPlayers:\n`;
             if (data.players) {
                 Object.values(data.players).forEach(p => {
                     details += `- ${p.name} ${p.isHost ? '(Host)' : ''}\n`;
                     if (p.selected) details += `  Cmdr: ${p.selected}\n`;
                     let priceStr = p.lockedDeckPrice !== undefined ? p.lockedDeckPrice : p.deckPrice;
-                    if (p.deck) details += `  Deck: ${p.deck} (${data.settings?.currency === 'eur'?'€':'$'}${priceStr})\n`;
+                    if (p.deck) details += `  Deck: ${p.deck} (${data.settings?.currency === 'eur' ? '€' : '$'}${priceStr})\n`;
                 });
             }
             alert(details);
-        } catch(e) {
+        } catch (e) {
             showToast("Failed to fetch details.", true);
         }
     };

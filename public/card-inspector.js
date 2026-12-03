@@ -1,6 +1,8 @@
 // 3D Holographic Card Inspector Module
 // Includes Official WotC Rulings, Format Legalities, Game Changers Badge, Printings Price Switcher & 1-Click Cross-Tool Actions
 
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.3';
+
 let activeInspectCard = null;
 let isFlipped = false;
 let currentInspectorTab = 'oracle'; // 'oracle' | 'rulings' | 'printings'
@@ -254,7 +256,7 @@ function renderRulingsHtml(rulings, container) {
     }
     container.innerHTML = rulings.map(r => `
         <div style="padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08);">
-            <div style="font-size: 0.72rem; color: var(--gold); font-weight: 700; margin-bottom: 3px;">📅 ${r.published_at || 'Official Ruling'} (${(r.source || 'wotc').toUpperCase()})</div>
+            <div style="font-size: 0.72rem; color: var(--gold); font-weight: 700; margin-bottom: 3px;">📅 ${escapeHtml(r.published_at || 'Official Ruling')} (${escapeHtml((r.source || 'wotc').toUpperCase())})</div>
             <div style="color: #e2e8f0; font-size: 0.82rem;">${formatOracleText(r.comment || '')}</div>
         </div>
     `).join('');
@@ -299,22 +301,26 @@ function renderPrintingsHtml(prints, container) {
         const eur = p.prices?.eur ? `€${parseFloat(p.prices.eur).toFixed(2)}` : (p.prices?.eur_foil ? `€${parseFloat(p.prices.eur_foil).toFixed(2)} ✨` : '--');
         const isCurrent = activeInspectCard && activeInspectCard.id === p.id;
         return `
-            <div onclick="window.selectInspectorPrinting(${idx})" style="display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 6px; cursor: pointer; background: ${isCurrent ? 'rgba(212,175,55,0.18)' : 'rgba(255,255,255,0.03)'}; border: 1px solid ${isCurrent ? 'var(--gold)' : 'rgba(255,255,255,0.08)'}; transition: background 0.15s;">
+            <div data-print-idx="${idx}" style="display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 6px; cursor: pointer; background: ${isCurrent ? 'rgba(212,175,55,0.18)' : 'rgba(255,255,255,0.03)'}; border: 1px solid ${isCurrent ? 'var(--gold)' : 'rgba(255,255,255,0.08)'}; transition: background 0.15s;">
                 <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
                     <div style="font-size: 0.82rem; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                        ${p.set_name || p.set?.toUpperCase()} <span style="color: var(--gold); font-family: monospace;">(${(p.set || '').toUpperCase()} #${p.collector_number || ''})</span>
+                        ${escapeHtml(p.set_name || p.set?.toUpperCase())} <span style="color: var(--gold); font-family: monospace;">(${escapeHtml((p.set || '').toUpperCase())} #${escapeHtml(p.collector_number || '')})</span>
                     </div>
                     <div style="font-size: 0.72rem; color: #94a3b8;">
-                        ${(p.rarity || 'common').toUpperCase()} • ${p.released_at ? p.released_at.slice(0, 4) : ''} ${p.frame_effects ? `• ${p.frame_effects.join(', ')}` : ''}
+                        ${escapeHtml((p.rarity || 'common').toUpperCase())} • ${escapeHtml(p.released_at ? p.released_at.slice(0, 4) : '')} ${Array.isArray(p.frame_effects) && p.frame_effects.length ? `• ${escapeHtml(p.frame_effects.join(', '))}` : ''}
                     </div>
                 </div>
                 <div style="display: flex; gap: 8px; align-items: center; font-family: monospace; font-size: 0.8rem; flex-shrink: 0;">
-                    <span style="color: #34d399; font-weight: 700;">${usd}</span>
-                    <span style="color: #38bdf8;">${eur}</span>
+                    <span style="color: #34d399; font-weight: 700;">${escapeHtml(usd)}</span>
+                    <span style="color: #38bdf8;">${escapeHtml(eur)}</span>
                 </div>
             </div>
         `;
     }).join('');
+    delegateEvent(container, 'click', '[data-print-idx]', (_, el) => {
+        const idx = parseInt(el.dataset.printIdx, 10);
+        if (!Number.isNaN(idx)) selectInspectorPrinting(idx);
+    });
 }
 
 function selectInspectorPrinting(idx) {
@@ -510,10 +516,10 @@ function renderCardInspectData(card, fallbackInput) {
     const imgUrl = getBestCardImageUrl(card);
     const cardImg = document.getElementById('inspectCardImg');
     if (cardImg) {
-        cardImg.src = imgUrl;
+        cardImg.src = imgUrl === 'card_back.webp' ? 'card_back.webp' : safeHttpUrl(imgUrl, 'card_back.webp', { allowRelative: true });
         cardImg.alt = name;
         cardImg.onerror = () => {
-            if (card && card.id && !cardImg.src.includes('format=image')) {
+            if (card && card.id && /^[0-9a-f-]{36}$/i.test(card.id) && !cardImg.src.includes('format=image')) {
                 cardImg.src = `https://api.scryfall.com/cards/${card.id}?format=image&version=large`;
             }
         };
@@ -626,7 +632,10 @@ function renderCardInspectData(card, fallbackInput) {
     document.getElementById('inspectPriceUsd').textContent = usdDisplay;
 
     const scryfallLink = document.getElementById('inspectScryfallLink');
-    if (scryfallLink) scryfallLink.href = card.scryfall_uri || `https://scryfall.com/search?q=${encodeURIComponent(name)}`;
+    if (scryfallLink) {
+        const fallbackScryfall = `https://scryfall.com/search?q=${encodeURIComponent(name)}`;
+        scryfallLink.href = safeHttpUrl(card.scryfall_uri, fallbackScryfall);
+    }
 
     const edhrecLink = document.getElementById('inspectEdhrecLink');
     if (edhrecLink) {
@@ -642,7 +651,7 @@ function flipInspectCard() {
     
     const cardImg = document.getElementById('inspectCardImg');
     if (cardImg && face.image_uris) {
-        cardImg.src = face.image_uris.large || face.image_uris.normal;
+        cardImg.src = safeHttpUrl(face.image_uris.large || face.image_uris.normal, 'card_back.webp', { allowRelative: true });
     }
     document.getElementById('inspectCardName').textContent = face.name || activeInspectCard.name;
     document.getElementById('inspectManaCost').innerHTML = formatManaSymbols(face.mana_cost || '');
@@ -665,17 +674,17 @@ export function closeCardInspector() {
 
 function formatManaSymbols(manaStr) {
     if (!manaStr) return '';
-    return manaStr.replace(/\{([^}]+)\}/g, (match, sym) => {
-        const clean = sym.toLowerCase().replace('/', '');
+    return escapeHtml(manaStr).replace(/\{([^}]+)\}/g, (match, sym) => {
+        const clean = sym.toLowerCase().replace(/[^a-z0-9]/g, '');
         return `<span class="mana-symbol-pip sym-${clean}">${sym}</span>`;
     });
 }
 
 function formatOracleText(text) {
     if (!text) return '';
-    const safe = text.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+    const safe = escapeHtml(text).replace(/\n/g, '<br>');
     return safe.replace(/\{([^}]+)\}/g, (match, sym) => {
-        const clean = sym.toLowerCase().replace('/', '');
+        const clean = sym.toLowerCase().replace(/[^a-z0-9]/g, '');
         return `<span class="mana-symbol-pip inline-sym sym-${clean}">${sym}</span>`;
     });
 }

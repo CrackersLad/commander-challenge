@@ -1,5 +1,7 @@
 const { normalizeCardName } = require("./parsers.js");
-const { fetchWithRetry, DEFAULT_HEADERS } = require("./http.js");
+const { fetchWithRetry, DEFAULT_HEADERS, SET_CODE_RE, isSafeHttpsUrl } = require("./http.js");
+
+const COLLECTOR_NUMBER_RE = /^[A-Za-z0-9-]{1,16}$/;
 
 const TOP_COMMANDER_STAPLES = [
     "Sol Ring",
@@ -246,9 +248,12 @@ async function computeCollectionInsights(rawItems = [], options = {}) {
         }
 
         // Image URL for the specific print version
-        let imageUrl = cardInfo.images?.normal || cardInfo.scryfall_image || item.image_url || "";
-        if (!imageUrl && setCode && collectorNumber) {
-            imageUrl = `https://api.scryfall.com/cards/${setCode.toLowerCase()}/${collectorNumber}?format=image`;
+        const candidateImageUrl = cardInfo.images?.normal || cardInfo.scryfall_image || item.image_url || "";
+        let imageUrl = isSafeHttpsUrl(candidateImageUrl) ? candidateImageUrl.trim() : "";
+        const safeSetForUrl = SET_CODE_RE.test(setCode.toLowerCase()) ? setCode.toLowerCase() : "";
+        const safeCollectorForUrl = COLLECTOR_NUMBER_RE.test(collectorNumber) ? collectorNumber : "";
+        if (!imageUrl && safeSetForUrl && safeCollectorForUrl) {
+            imageUrl = `https://api.scryfall.com/cards/${safeSetForUrl}/${safeCollectorForUrl}?format=image`;
         }
         if (!imageUrl) {
             imageUrl = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(rawName)}&format=image`;

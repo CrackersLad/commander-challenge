@@ -8,9 +8,10 @@
 // 6. Winchester Draft (2 players, 6 packs, 4 face-up piles, open draft)
 // 7. Rochester / Face-Up Open Draft (1 pack face-up, snake pick order)
 
-import { db, auth } from './firebase-setup.js?v=12.2';
+import { db, auth } from './firebase-setup.js?v=12.3';
 import { ref, get, set, update, onValue, off, remove } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.3';
 import { 
     fetchSetBoosterCards, 
     generateBoosterPack, 
@@ -21,7 +22,7 @@ import {
     getCardPrice,
     formatCurrency,
     getSetBasicLands 
-} from './booster-simulator.js?v=12.2';
+} from './booster-simulator.js?v=12.3';
 
 // Realtime Database Path for Booster Drafts
 const getDraftDbPath = (suffix = '') => suffix ? `booster_drafts/${suffix}` : 'booster_drafts';
@@ -147,6 +148,79 @@ export const DRAFT_FORMATS = {
         rules: 'One pack is laid out completely face-up. Players draft in Snake order (P1 ➔ P2 ➔ ... ➔ P4 ➔ P4 ➔ ... ➔ P1) until the pack is empty. Complete open information.'
     }
 };
+
+function safeCardImg(url) {
+    if (!url || url === 'card_back.webp') return 'card_back.webp';
+    return safeHttpUrl(url, 'card_back.webp', { allowRelative: true });
+}
+
+function bindBoosterDraftEvents(container) {
+    if (!container) return;
+    delegateEvent(container, 'click', '[data-quick-set]', (_, el) => {
+        window.selectDraftQuickSet(el.dataset.quickSet, el);
+    });
+    delegateEvent(container, 'click', '[data-remove-bot]', (_, el) => {
+        window.removeBotFromDraft(el.dataset.removeBot);
+    });
+    delegateEvent(container, 'click', '[data-force-autopick]', (_, el) => {
+        window.forceAutoPickPlayer(el.dataset.forceAutopick);
+    });
+    delegateEvent(container, 'click', '[data-inspect-card-id]', (e, el) => {
+        e.stopPropagation();
+        window.inspectDraftCard(el.dataset.inspectCardId);
+    });
+    delegateEvent(container, 'click', '[data-pick-idx]', (e, el) => {
+        if (e.target && e.target.closest && e.target.closest('[data-inspect-card-id]')) return;
+        const idx = parseInt(el.dataset.pickIdx, 10);
+        if (!Number.isNaN(idx)) window.toggleDraftCardSelection(idx);
+    });
+    delegateEvent(container, 'click', '[data-grid-type]', (_, el) => {
+        const idx = parseInt(el.dataset.gridIdx, 10);
+        if (!Number.isNaN(idx)) window.pickGridLine(el.dataset.gridType, idx);
+    });
+    delegateEvent(container, 'click', '[data-winchester-pile]', (_, el) => {
+        const pNum = parseInt(el.dataset.winchesterPile, 10);
+        if (!Number.isNaN(pNum)) window.takeWinchesterPile(pNum);
+    });
+    delegateEvent(container, 'click', '[data-rochester-pick]', (e, el) => {
+        if (e.target && e.target.closest && e.target.closest('[data-inspect-card-id]')) return;
+        e.stopPropagation();
+        const idx = parseInt(el.dataset.rochesterPick, 10);
+        if (!Number.isNaN(idx)) window.pickRochesterCard(idx);
+    });
+    delegateEvent(container, 'click', '[data-doctor-highlight]', (_, el) => {
+        window.highlightDeckDoctorCard(el.dataset.doctorHighlight);
+    });
+    delegateEvent(container, 'click', '[data-add-main-card]', (e, el) => {
+        if (e.target && e.target.closest && e.target.closest('[data-inspect-card-id]')) return;
+        window.addCardToMainDeck(el.dataset.addMainCard);
+    });
+    delegateEvent(container, 'click', '[data-remove-main-card]', (e, el) => {
+        if (e.target && e.target.closest && e.target.closest('[data-inspect-card-id]')) return;
+        window.removeCardFromMainDeck(el.dataset.removeMainCard);
+    });
+    delegateEvent(container, 'click', '[data-rec-lands-format]', (_, el) => {
+        window.addRecommendedLands(el.dataset.recLandsFormat);
+    });
+    delegateEvent(container, 'click', '[data-auto-lands-format]', (_, el) => {
+        window.autoAddBasicLands(el.dataset.autoLandsFormat);
+    });
+    delegateEvent(container, 'click', '[data-land-add]', (_, el) => {
+        window.addDraftBasicLand(el.dataset.landAdd);
+    });
+    delegateEvent(container, 'click', '[data-land-remove]', (_, el) => {
+        window.removeDraftBasicLand(el.dataset.landRemove);
+    });
+    delegateEvent(container, 'click', '[data-deck-layout]', (_, el) => {
+        window.setDeckLayoutMode(el.dataset.deckLayout);
+    });
+    delegateEvent(container, 'click', '[data-deck-sort]', (_, el) => {
+        window.setDeckSortMode(el.dataset.deckSort);
+    });
+    delegateEvent(container, 'click', '[data-deck-size]', (_, el) => {
+        window.setDeckCardSize(el.dataset.deckSize);
+    });
+}
 
 // Initialize Booster Draft Module
 export function initBoosterDraftModule(utils, state) {
@@ -293,7 +367,8 @@ export function initBoosterDraftModule(utils, state) {
         if (previewRafId) cancelAnimationFrame(previewRafId);
         previewRafId = requestAnimationFrame(() => {
             const img = cardItem.querySelector('.draft-card-img') || cardItem.querySelector('img');
-            const imgSrc = cardItem.getAttribute('data-preview-img') || img?.src;
+            const rawImgSrc = cardItem.getAttribute('data-preview-img') || img?.src;
+            const imgSrc = safeCardImg(rawImgSrc);
             if (!imgSrc || imgSrc.includes('card_back')) {
                 if (previewEl.style.display !== 'none') previewEl.style.display = 'none';
                 return;
@@ -355,15 +430,17 @@ export function initBoosterDraftModule(utils, state) {
         const newest = e.detail?.newestSet || released[0];
 
         if (datalist && sets.length > 0) {
-            datalist.innerHTML = sets.map(s => `<option value="${s.name} (${s.code.toUpperCase()})"></option>`).join('');
+            datalist.innerHTML = sets.map(s => `<option value="${escapeHtml(s.name)} (${escapeHtml(s.code.toUpperCase())})"></option>`).join('');
         }
         if (quickContainer && released.length > 0) {
             const top = released.slice(0, 6);
             quickContainer.innerHTML = top.map((s, idx) => `
-                <button type="button" class="quick-set-chip ${idx === 0 ? 'active' : ''}" onclick="window.selectDraftQuickSet('${s.code}', this)">
-                    ${s.name.split(':')[0]} (${s.code.toUpperCase()})
+                <button type="button" class="quick-set-chip ${idx === 0 ? 'active' : ''}" data-quick-set="${escapeHtml(s.code)}">
+                    ${escapeHtml(s.name.split(':')[0])} (${escapeHtml(s.code.toUpperCase())})
                 </button>
             `).join('');
+            const draftRoot = document.getElementById('boosterDraftRoot');
+            if (draftRoot) bindBoosterDraftEvents(draftRoot);
         }
         if (input && newest && (!input.value || input.value.includes('Duskmourn'))) {
             input.value = `${newest.name} (${newest.code.toUpperCase()})`;
@@ -381,53 +458,39 @@ function generateRoomCode() {
     return code;
 }
 
-// Get current player identity (with multi-tab testing support and session consistency)
+async function ensureDraftAuthUid() {
+    if (auth.currentUser && auth.currentUser.uid) {
+        return auth.currentUser.uid;
+    }
+    const cred = await signInAnonymously(auth);
+    return cred?.user?.uid || auth.currentUser?.uid || null;
+}
+
+// Get current player identity strictly bound to Firebase Auth UID
 function getPlayerIdentity() {
     const user = auth.currentUser;
-    const cachedName = localStorage.getItem('playerName') || 'Challenger';
-
-    // Support tab-level guest ID for local 2-player testing in different tabs
-    let tabGuestId = null;
-    try {
-        tabGuestId = sessionStorage.getItem('draftTabPlayerId');
-    } catch (e) {}
-
-    let id = null;
-    if (user && user.uid) {
-        id = user.uid;
-    } else if (tabGuestId) {
-        id = tabGuestId;
-    } else {
-        const localGuestId = localStorage.getItem('guestPlayerId') || localStorage.getItem('playerId');
-        if (localGuestId) {
-            id = localGuestId;
-        } else {
-            id = 'guest_' + Math.random().toString(36).substr(2, 9);
-            try { localStorage.setItem('guestPlayerId', id); } catch (e) {}
-        }
-    }
-
-    try {
-        if (!sessionStorage.getItem('draftTabPlayerId')) {
-            sessionStorage.setItem('draftTabPlayerId', id);
-        }
-    } catch (e) {}
+    const rawName = (user?.displayName || localStorage.getItem('playerName') || 'Challenger').trim();
+    const safeName = (rawName || 'Challenger').slice(0, 64);
 
     return {
-        id,
-        name: cachedName
+        id: user && user.uid ? user.uid : null,
+        name: safeName
     };
 }
 
-// Resilient player data lookup in a draft room snapshot
+// Resilient player data lookup in a draft room snapshot (UID-bound, no name or 2-player impersonation)
 function getDraftPlayerData(room, targetPlayer = null) {
-    if (!room || !room.players) return { id: null, name: 'Challenger', pool: [], ready: true };
+    if (!room || !room.players) return { id: null, uid: null, name: 'Challenger', pool: [], ready: true };
     const player = targetPlayer || getPlayerIdentity();
     const pid = player.id;
     const playersMap = room.players;
 
+    if (!pid) {
+        return { id: null, uid: null, name: player.name || 'Challenger', pool: [], ready: true };
+    }
+
     // 1. Direct key match
-    if (pid && playersMap[pid]) {
+    if (playersMap[pid]) {
         return { ...playersMap[pid], id: pid };
     }
 
@@ -439,25 +502,13 @@ function getDraftPlayerData(room, targetPlayer = null) {
         return { ...idMatch[1], id: idMatch[0] };
     }
 
-    // 3. Name match
-    if (player.name && player.name !== 'Challenger') {
-        const nameMatch = list.find(([k, p]) => p.name === player.name);
-        if (nameMatch) {
-            return { ...nameMatch[1], id: nameMatch[0] };
-        }
-    }
-
-    // 4. Role match (if exactly 2 players or host flag)
-    const isHostUser = room.hostId === pid;
-    if (isHostUser) {
-        const hostEntry = list.find(([k, p]) => p.isHost || k === room.hostId);
+    // 3. Host role match only if room.hostId strictly matches Auth UID
+    if (room.hostId === pid) {
+        const hostEntry = list.find(([k, p]) => k === room.hostId || p.uid === pid || p.id === pid);
         if (hostEntry) return { ...hostEntry[1], id: hostEntry[0] };
-    } else if (list.length === 2) {
-        const nonHostEntry = list.find(([k, p]) => !p.isHost && k !== room.hostId);
-        if (nonHostEntry) return { ...nonHostEntry[1], id: nonHostEntry[0] };
     }
 
-    return { id: pid, name: player.name || 'Challenger', pool: [], ready: true };
+    return { id: pid, uid: pid, name: player.name || 'Challenger', pool: [], ready: true };
 }
 
 // Deterministically ordered draft players list
@@ -560,16 +611,16 @@ function renderDraftHubUI() {
                     <div class="booster-field-group" style="margin-top: 15px;">
                         <label class="booster-field-label"><span>📦 Expansion / Set:</span></label>
                         <div class="booster-input-with-datalist">
-                            <input type="text" id="draftSetInput" list="draftSetDatalist" placeholder="${defaultSet.name} (${defaultSet.code.toUpperCase()})" autocomplete="off" value="${defaultSet.name} (${defaultSet.code.toUpperCase()})">
+                            <input type="text" id="draftSetInput" list="draftSetDatalist" placeholder="${escapeHtml(defaultSet.name)} (${escapeHtml(defaultSet.code.toUpperCase())})" autocomplete="off" value="${escapeHtml(defaultSet.name)} (${escapeHtml(defaultSet.code.toUpperCase())})">
                             <datalist id="draftSetDatalist">
-                                ${sets.map(s => `<option value="${s.name} (${s.code.toUpperCase()})"></option>`).join('')}
+                                ${sets.map(s => `<option value="${escapeHtml(s.name)} (${escapeHtml(s.code.toUpperCase())})"></option>`).join('')}
                             </datalist>
                         </div>
                         <!-- Quick Set Chips -->
                         <div class="booster-quick-sets" id="draftQuickSets">
                             ${topDraftSets.map((s, idx) => `
-                                <button type="button" class="quick-set-chip ${idx === 0 ? 'active' : ''}" onclick="window.selectDraftQuickSet('${s.code}', this)">
-                                    ${s.name.split(':')[0]} (${s.code.toUpperCase()})
+                                <button type="button" class="quick-set-chip ${idx === 0 ? 'active' : ''}" data-quick-set="${escapeHtml(s.code)}">
+                                    ${escapeHtml(s.name.split(':')[0])} (${escapeHtml(s.code.toUpperCase())})
                                 </button>
                             `).join('')}
                         </div>
@@ -635,7 +686,7 @@ function renderDraftHubUI() {
                         <!-- Player Name Identity Box -->
                         <div class="draft-identity-preview">
                             <span class="identity-label">Joining as:</span>
-                            <span class="identity-name" id="draftPlayerNameDisplay">${player.name}</span>
+                            <span class="identity-name" id="draftPlayerNameDisplay">${escapeHtml(player.name)}</span>
                             <button class="identity-edit-btn" onclick="window.openAccountModal()">Change</button>
                         </div>
 
@@ -703,6 +754,7 @@ function renderDraftHubUI() {
         draftInputEl.dataset.listenerBound = 'true';
         draftInputEl.addEventListener('input', () => window.updateDraftEditionPillLabel());
     }
+    bindBoosterDraftEvents(root);
     window.updateDraftEditionPillLabel();
 }
 
@@ -718,8 +770,10 @@ async function createDraftRoomFromUI() {
     const formatConfig = DRAFT_FORMATS[formatId] || DRAFT_FORMATS.commander_draft;
     const rawSet = setInput?.value || 'dsk';
     const isCollector = editionCollector?.checked ?? false;
-    const packsCount = parseInt(packsInput?.value, 10) || formatConfig.packsPerPlayer;
-    const timerSecs = parseInt(timerSelect?.value, 10) || 0;
+    const rawPacks = parseInt(packsInput?.value, 10) || formatConfig.packsPerPlayer;
+    const packsCount = Math.max(1, Math.min(12, rawPacks));
+    const rawTimer = parseInt(timerSelect?.value, 10) || 0;
+    const timerSecs = Math.max(0, Math.min(600, rawTimer));
 
     // Resolve set code from input
     let setCode = 'dsk';
@@ -739,43 +793,37 @@ async function createDraftRoomFromUI() {
     const era = getSetBoosterEra(setObj);
     const resolvedPackEdition = isCollector ? 'collector' : (era === 'play_era' ? 'play' : 'draft');
 
-    const player = getPlayerIdentity();
-    const roomCode = generateRoomCode();
-
-    const roomPayload = {
-        code: roomCode,
-        format: formatId,
-        setCode: setObj.code.toLowerCase(),
-        setName: setObj.name,
-        packEdition: resolvedPackEdition,
-        packsPerPlayer: packsCount,
-        timerSeconds: timerSecs,
-        status: 'lobby',
-        hostId: player.id,
-        createdAt: Date.now(),
-        players: {
-            [player.id]: {
-                id: player.id,
-                name: player.name,
-                isHost: true,
-                joinedAt: Date.now(),
-                ready: true,
-                pool: []
-            }
-        }
-    };
-
     try {
+        const uid = await ensureDraftAuthUid();
+        if (!uid) throw new Error('Authentication required to create a draft room.');
         const player = getPlayerIdentity();
-        roomPayload.hostId = player.id;
-        roomPayload.players = {
-            [player.id]: {
-                id: player.id,
-                name: player.name,
-                isHost: true,
-                joinedAt: Date.now(),
-                ready: true,
-                pool: []
+        const roomCode = generateRoomCode();
+        const safePlayerName = (player.name || 'Challenger').slice(0, 64);
+
+        const roomPayload = {
+            code: roomCode,
+            format: formatId,
+            setCode: setObj.code.toLowerCase().slice(0, 16),
+            setName: String(setObj.name || setObj.code).slice(0, 120),
+            packEdition: resolvedPackEdition,
+            packsPerPlayer: packsCount,
+            timerSeconds: timerSecs,
+            status: 'lobby',
+            hostId: uid,
+            memberUids: {
+                [uid]: true
+            },
+            createdAt: Date.now(),
+            players: {
+                [uid]: {
+                    id: uid,
+                    uid,
+                    name: safePlayerName,
+                    isHost: true,
+                    joinedAt: Date.now(),
+                    ready: true,
+                    pool: []
+                }
             }
         };
 
@@ -806,28 +854,47 @@ async function joinDraftRoomFromUI() {
 }
 
 async function joinDraftRoomByCode(roomCode) {
-    const code = roomCode.toUpperCase().trim();
+    const code = String(roomCode || '').toUpperCase().trim();
+    if (!/^[A-Za-z0-9_-]{3,48}$/.test(code)) {
+        if (draftUtils?.showToast) draftUtils.showToast("Invalid draft room code.", true);
+        return;
+    }
 
     try {
+        const uid = await ensureDraftAuthUid();
+        if (!uid) throw new Error('Authentication required to join draft room.');
         const player = getPlayerIdentity();
+        const safePlayerName = (player.name || 'Challenger').slice(0, 64);
+
         if (draftUtils?.showToast) draftUtils.showToast(`Connecting to room ${code}...`, false, 1500);
-        const snap = await get(ref(db, getDraftDbPath(code)));
-        if (!snap.exists()) {
+
+        let snap;
+        try {
+            // If already a member/host (e.g. page refresh), direct read succeeds
+            snap = await get(ref(db, getDraftDbPath(code)));
+        } catch (readErr) {
+            // New joiner: register memberUids/${uid}: true in lobby BEFORE reading booster_drafts/${code}
+            await set(ref(db, `${getDraftDbPath(code)}/memberUids/${uid}`), true);
+            snap = await get(ref(db, getDraftDbPath(code)));
+        }
+
+        if (!snap || !snap.exists()) {
             if (draftUtils?.showToast) draftUtils.showToast(`Draft room "${code}" does not exist.`, true);
             return;
         }
 
         const roomData = snap.val();
-        if (roomData.status !== 'lobby' && !roomData.players?.[player.id]) {
+        if (roomData.status !== 'lobby' && !roomData.players?.[uid]) {
             if (draftUtils?.showToast) draftUtils.showToast(`Draft in room "${code}" is already in progress.`, true);
             return;
         }
 
-        // Add player to room
-        if (!roomData.players?.[player.id]) {
-            await set(ref(db, `${getDraftDbPath(code)}/players/${player.id}`), {
-                id: player.id,
-                name: player.name,
+        // Add player to room bound strictly to Auth UID
+        if (!roomData.players?.[uid]) {
+            await set(ref(db, `${getDraftDbPath(code)}/players/${uid}`), {
+                id: uid,
+                uid,
+                name: safePlayerName,
                 isHost: false,
                 joinedAt: Date.now(),
                 ready: true,
@@ -875,6 +942,65 @@ function attachDraftRoomListener(roomCode) {
     roomListenerUnsub = unsubscribe;
 }
 
+let lastHostFinalizeKey = '';
+
+async function checkAndFinalizeDraftIfComplete(room) {
+    if (!room || room.status !== 'drafting' || !room.code) return;
+    const player = getPlayerIdentity();
+    if (!player?.id || room.hostId !== player.id) return;
+
+    let isDone = false;
+    const fmt = room.format;
+
+    if (fmt === 'grid_draft') {
+        const activeGridLen = Object.values(room.activeGrid || {}).length;
+        const remainingCount = Object.values(room.remainingCards || {}).length;
+        const currentGrid = room.currentGridIndex || 1;
+        const totalGrids = room.totalGrids || 18;
+        isDone = activeGridLen === 0 && (currentGrid >= totalGrids || remainingCount < 9);
+    } else if (fmt === 'winston_draft') {
+        const totalRemaining = Object.values(room.pile1 || {}).length
+            + Object.values(room.pile2 || {}).length
+            + Object.values(room.pile3 || {}).length
+            + Object.values(room.drawStack || {}).length;
+        isDone = totalRemaining === 0;
+    } else if (fmt === 'winchester_draft') {
+        const totalRemaining = Object.values(room.pile1 || {}).length
+            + Object.values(room.pile2 || {}).length
+            + Object.values(room.pile3 || {}).length
+            + Object.values(room.pile4 || {}).length
+            + Object.values(room.drawStack || {}).length;
+        isDone = totalRemaining === 0;
+    } else if (fmt === 'rochester_draft') {
+        const activePackLen = Object.values(room.activeRochesterPack || {}).length;
+        const remPacksLen = Object.values(room.rochesterPacks || {}).length;
+        isDone = activePackLen === 0 && remPacksLen === 0;
+    } else {
+        const playersList = Object.values(room.players || {});
+        const allPicked = playersList.length > 0 && playersList.every(p => p && p.hasPickedInRound);
+        const packsEmpty = playersList.every(p => !p?.remainingPassedPack || Object.values(p.remainingPassedPack).length === 0);
+        const currentRound = room.currentRound || 1;
+        const totalRounds = room.totalRounds || room.packsPerPlayer || 3;
+        isDone = allPicked && packsEmpty && currentRound >= totalRounds;
+    }
+
+    if (!isDone) return;
+
+    const finalizeKey = `${room.code}_${room.startedAt || ''}`;
+    if (lastHostFinalizeKey === finalizeKey) return;
+    lastHostFinalizeKey = finalizeKey;
+
+    try {
+        await update(ref(db, getDraftDbPath(room.code)), {
+            status: 'complete',
+            completedAt: Date.now()
+        });
+    } catch (err) {
+        lastHostFinalizeKey = '';
+        console.error('Host draft finalization error:', err);
+    }
+}
+
 // Render Master Screen depending on Room Status
 function renderActiveDraftRoomView(room) {
     const root = document.getElementById('boosterDraftRoot');
@@ -886,6 +1012,7 @@ function renderActiveDraftRoomView(room) {
         renderDraftActiveSessionView(room, root);
         const player = getPlayerIdentity();
         if (room.hostId === player.id) {
+            checkAndFinalizeDraftIfComplete(room);
             checkAndExecuteBotPicks(room);
         }
     } else if (room.status === 'complete') {
@@ -911,16 +1038,16 @@ function renderDraftLobbyView(room, root) {
 
             <!-- Room Code Hero -->
             <div class="draft-lobby-hero">
-                <span class="draft-badge-pill">${formatConfig.icon} ${formatConfig.name}</span>
+                <span class="draft-badge-pill">${formatConfig.icon} ${escapeHtml(formatConfig.name)}</span>
                 <div class="draft-room-code-display" onclick="window.copyDraftInviteLink()" title="Click to copy invite link">
                     <span class="code-label">ROOM CODE:</span>
-                    <span class="code-value">${room.code}</span>
+                    <span class="code-value">${escapeHtml(room.code)}</span>
                     <span class="copy-hint">📋 Click to Copy Invite Link</span>
                 </div>
                 <p class="draft-room-meta">
-                    Set: <strong>${room.setName} (${room.setCode.toUpperCase()})</strong> • 
+                    Set: <strong>${escapeHtml(room.setName || '')} (${escapeHtml((room.setCode || '').toUpperCase())})</strong> • 
                     Booster: <strong>${room.packEdition === 'collector' ? '✨ Collector Booster' : (room.packEdition === 'draft' ? '⚔️ Draft Booster' : '🎮 Play Booster')}</strong> • 
-                    Packs/Player: <strong>${room.packsPerPlayer}</strong>
+                    Packs/Player: <strong>${Number(room.packsPerPlayer) || 3}</strong>
                 </p>
             </div>
 
@@ -955,11 +1082,11 @@ function renderDraftLobbyView(room, root) {
                                 ${p.isHost ? '👑' : (p.isBot ? '🤖' : '👤')}
                             </div>
                             <div class="player-details">
-                                <span class="player-name">${p.name} ${p.id === player.id ? '(You)' : ''}</span>
+                                <span class="player-name">${escapeHtml(p.name)} ${p.id === player.id ? '(You)' : ''}</span>
                                 <span class="player-role">${p.isHost ? 'Host' : (p.isBot ? 'Bot Drafter' : 'Challenger')}</span>
                             </div>
                             ${(isHost && p.isBot) ? `
-                                <button type="button" class="remove-bot-chip-btn" onclick="window.removeBotFromDraft('${p.id}')" title="Remove Bot">✕</button>
+                                <button type="button" class="remove-bot-chip-btn" data-remove-bot="${escapeHtml(p.id)}" title="Remove Bot">✕</button>
                             ` : ''}
                         </div>
                     `).join('')}
@@ -967,8 +1094,8 @@ function renderDraftLobbyView(room, root) {
 
                 <!-- Format Rule Explainer Box -->
                 <div class="draft-rule-explainer">
-                    <strong>📜 Format Rules (${formatConfig.name}):</strong>
-                    <p>${formatConfig.rules}</p>
+                    <strong>📜 Format Rules (${escapeHtml(formatConfig.name)}):</strong>
+                    <p>${escapeHtml(formatConfig.rules)}</p>
                 </div>
 
                 <!-- Host Action Bar -->
@@ -987,6 +1114,7 @@ function renderDraftLobbyView(room, root) {
             </div>
         </div>
     `;
+    bindBoosterDraftEvents(root);
 }
 
 // Detect functional limited roles from card metadata and oracle text
@@ -1096,11 +1224,12 @@ export function getCardColorLaneStatus(card, userPoolColors) {
 // Helper to render stylized mana symbols
 function formatManaCostSymbols(manaCost) {
     if (!manaCost) return '';
-    const symbols = manaCost.match(/\{[^}]+\}/g) || [];
-    if (symbols.length === 0) return draftUtils?.sanitizeHTML ? draftUtils.sanitizeHTML(manaCost) : manaCost;
+    const symbols = String(manaCost).match(/\{[^}]+\}/g) || [];
+    if (symbols.length === 0) return escapeHtml(manaCost);
     return symbols.map(s => {
         const inner = s.replace(/[{}]/g, '');
-        return `<span class="mana-symbol-badge ms-${inner.toLowerCase()}">${inner}</span>`;
+        const cleanCls = inner.toLowerCase().replace(/[^a-z0-9]/g, '');
+        return `<span class="mana-symbol-badge ms-${cleanCls}">${escapeHtml(inner)}</span>`;
     }).join('');
 }
 
@@ -1609,7 +1738,7 @@ function renderDraftActiveSessionView(room, root) {
                     <button class="preview-toggle-btn ${hoverPreviewEnabled ? 'active' : ''}" onclick="window.toggleHoverPreview()" title="Turn floating card hover preview on or off">
                         ${hoverPreviewEnabled ? '👁️ Preview: ON' : '👁️ Preview: OFF'}
                     </button>
-                    <span class="draft-room-code-tag">Room: ${room.code}</span>
+                    <span class="draft-room-code-tag">Room: ${escapeHtml(room.code)}</span>
                 </div>
             </div>
 
@@ -1625,6 +1754,7 @@ function renderDraftActiveSessionView(room, root) {
         </div>
     `;
 
+    bindBoosterDraftEvents(root);
     initDraftPickTimer(room, playerData, activePack);
 }
 
@@ -1656,11 +1786,11 @@ function renderDraftPickingArena(room, player, activePack, formatConfig) {
                 <p>Waiting for other players to complete their picks before passing packs...</p>
                 <div class="waiting-player-status-row">
                     ${Object.values(room.players || {}).map(p => {
-                        const isMeHost = playerData.isHost || player.isHost;
+                        const isMeHost = room.hostId === player.id;
                         return `
                             <span class="player-pass-chip ${p.hasPickedInRound ? 'ready' : 'picking'}">
-                                ${p.hasPickedInRound ? '✓' : '⏳'} ${p.name}
-                                ${(!p.hasPickedInRound && isMeHost && !p.isBot) ? `<button type="button" class="mini-force-pick-btn" onclick="window.forceAutoPickPlayer('${p.id}')" title="Auto-pick for AFK player">⚡ Auto-pick</button>` : ''}
+                                ${p.hasPickedInRound ? '✓' : '⏳'} ${escapeHtml(p.name)}
+                                ${(!p.hasPickedInRound && isMeHost && !p.isBot) ? `<button type="button" class="mini-force-pick-btn" data-force-autopick="${escapeHtml(p.id)}" title="Auto-pick for AFK player">⚡ Auto-pick</button>` : ''}
                             </span>
                         `;
                     }).join('')}
@@ -1738,21 +1868,21 @@ function renderDraftPickingArena(room, player, activePack, formatConfig) {
                     const role = detectCardRole(card);
                     return `
                         <div class="draft-card-item ${isSelected ? 'is-selected-pick' : ''} ${card.isFoil ? 'is-foil' : ''}" 
-                             data-preview-img="${card.image_large || card.image}"
-                             onclick="window.toggleDraftCardSelection(${idx})">
+                             data-preview-img="${escapeHtml(safeCardImg(card.image_large || card.image))}"
+                             data-pick-idx="${idx}">
                             <div class="draft-card-img-wrapper">
-                                <img src="${card.image}" alt="${card.name}" loading="lazy" class="draft-card-img">
+                                <img src="${escapeHtml(safeCardImg(card.image))}" alt="${escapeHtml(card.name)}" loading="lazy" class="draft-card-img">
                                 ${card.isFoil ? '<div class="booster-foil-overlay"></div><span class="booster-foil-tag">FOIL</span>' : ''}
-                                <span class="booster-rarity-pill rarity-${card.rarity}">${card.rarity.toUpperCase()}</span>
-                                <button type="button" class="inspect-mini-btn" onclick="event.stopPropagation(); window.inspectDraftCard('${card.id}')" title="Inspect 3D">🔍</button>
+                                <span class="booster-rarity-pill rarity-${escapeHtml(card.rarity)}">${escapeHtml((card.rarity || '').toUpperCase())}</span>
+                                <button type="button" class="inspect-mini-btn" data-inspect-card-id="${escapeHtml(card.id)}" title="Inspect 3D">🔍</button>
                             </div>
                             <div class="draft-card-signals">
                                 <span class="signal-badge ${laneStatus.class}">${laneStatus.label}</span>
                                 ${role.tags.map(t => `<span class="signal-badge badge-${t.type}">${t.label}</span>`).join('')}
                             </div>
                             <div class="draft-card-footer">
-                                <div class="draft-card-name" title="${card.name}">${card.name}</div>
-                                <div class="draft-card-price">${formatCurrency(price, 'usd')}</div>
+                                <div class="draft-card-name" title="${escapeHtml(card.name)}">${escapeHtml(card.name)}</div>
+                                <div class="draft-card-price">${escapeHtml(formatCurrency(price, 'usd'))}</div>
                             </div>
                         </div>
                     `;
@@ -1794,7 +1924,7 @@ function renderGridDraftArena(room, player) {
                 <div class="pick-instruction">
                     ${isMyTurn 
                         ? `<span class="turn-highlight">🎯 <strong>YOUR TURN!</strong> Pick any Row or Column (${turnInGrid === 1 ? 'Pick 1 of 2' : 'Pick 2 of 2'})</span>` 
-                        : `<span>⏳ Waiting for <strong>${activePlayer?.name || 'opponent'}</strong> to pick a line...</span>`}
+                        : `<span>⏳ Waiting for <strong>${escapeHtml(activePlayer?.name || 'opponent')}</strong> to pick a line...</span>`}
                 </div>
                 <div class="grid-status-badge">
                     Grid <strong>${currentGridIndex}</strong> of <strong>${totalGrids}</strong>
@@ -1805,13 +1935,13 @@ function renderGridDraftArena(room, player) {
                 <!-- Column Select Buttons Header -->
                 <div class="grid-col-buttons-row">
                     <div class="grid-corner-spacer"></div>
-                    <button class="grid-pick-btn col-btn" ${isMyTurn && col0Count > 0 ? '' : 'disabled'} onclick="window.pickGridLine('col', 0)">
+                    <button type="button" class="grid-pick-btn col-btn" ${isMyTurn && col0Count > 0 ? '' : 'disabled'} data-grid-type="col" data-grid-idx="0">
                         ⬇ Col 1 (${col0Count})
                     </button>
-                    <button class="grid-pick-btn col-btn" ${isMyTurn && col1Count > 0 ? '' : 'disabled'} onclick="window.pickGridLine('col', 1)">
+                    <button type="button" class="grid-pick-btn col-btn" ${isMyTurn && col1Count > 0 ? '' : 'disabled'} data-grid-type="col" data-grid-idx="1">
                         ⬇ Col 2 (${col1Count})
                     </button>
-                    <button class="grid-pick-btn col-btn" ${isMyTurn && col2Count > 0 ? '' : 'disabled'} onclick="window.pickGridLine('col', 2)">
+                    <button type="button" class="grid-pick-btn col-btn" ${isMyTurn && col2Count > 0 ? '' : 'disabled'} data-grid-type="col" data-grid-idx="2">
                         ⬇ Col 3 (${col2Count})
                     </button>
                 </div>
@@ -1822,7 +1952,7 @@ function renderGridDraftArena(room, player) {
                     const count = r === 0 ? row0Count : (r === 1 ? row1Count : row2Count);
                     return `
                         <div class="grid-board-row">
-                            <button class="grid-pick-btn row-btn" ${isMyTurn && count > 0 ? '' : 'disabled'} onclick="window.pickGridLine('row', ${r})">
+                            <button type="button" class="grid-pick-btn row-btn" ${isMyTurn && count > 0 ? '' : 'disabled'} data-grid-type="row" data-grid-idx="${r}">
                                 ➡ Row ${r + 1} (${count})
                             </button>
                             ${rowCards.map((card) => {
@@ -1835,16 +1965,16 @@ function renderGridDraftArena(room, player) {
                                 }
                                 const price = getCardPrice(card, 'usd');
                                 return `
-                                    <div class="draft-card-item grid-card ${card.isFoil ? 'is-foil' : ''}" data-preview-img="${card.image_large || card.image}">
+                                    <div class="draft-card-item grid-card ${card.isFoil ? 'is-foil' : ''}" data-preview-img="${escapeHtml(safeCardImg(card.image_large || card.image))}">
                                         <div class="draft-card-img-wrapper">
-                                            <img src="${card.image}" alt="${card.name}" loading="lazy" class="draft-card-img">
+                                            <img src="${escapeHtml(safeCardImg(card.image))}" alt="${escapeHtml(card.name)}" loading="lazy" class="draft-card-img">
                                             ${card.isFoil ? '<div class="booster-foil-overlay"></div><span class="booster-foil-tag">FOIL</span>' : ''}
-                                            <span class="booster-rarity-pill rarity-${card.rarity}">${card.rarity.toUpperCase()}</span>
-                                            <button type="button" class="inspect-mini-btn" onclick="event.stopPropagation(); window.inspectDraftCard('${card.id}')" title="Inspect 3D">🔍</button>
+                                            <span class="booster-rarity-pill rarity-${escapeHtml(card.rarity)}">${escapeHtml((card.rarity || '').toUpperCase())}</span>
+                                            <button type="button" class="inspect-mini-btn" data-inspect-card-id="${escapeHtml(card.id)}" title="Inspect 3D">🔍</button>
                                         </div>
                                         <div class="draft-card-footer">
-                                            <div class="draft-card-name" title="${card.name}">${card.name}</div>
-                                            <div class="draft-card-price">${formatCurrency(price, 'usd')}</div>
+                                            <div class="draft-card-name" title="${escapeHtml(card.name)}">${escapeHtml(card.name)}</div>
+                                            <div class="draft-card-price">${escapeHtml(formatCurrency(price, 'usd'))}</div>
                                         </div>
                                     </div>
                                 `;
@@ -1918,11 +2048,15 @@ async function pickGridLine(type, index) {
             : Object.values(rawRemaining || {});
 
         if (currentGrid >= totalGrids || remaining.length < 9) {
-            await update(ref(db, getDraftDbPath(currentDraftCode)), {
-                status: 'complete',
-                completedAt: Date.now(),
+            const updates = {
+                activeGrid: [],
                 [`players/${effectivePlayerId}/pool`]: myPool
-            });
+            };
+            if (room.hostId === player.id) {
+                updates.status = 'complete';
+                updates.completedAt = Date.now();
+            }
+            await update(ref(db, getDraftDbPath(currentDraftCode)), updates);
         } else {
             const nextGrid = remaining.splice(0, 9);
             const nextGridIndex = currentGrid + 1;
@@ -1967,7 +2101,7 @@ function renderWinstonDraftArena(room, player) {
                 <div class="pick-instruction">
                     ${isMyTurn 
                         ? `<span class="turn-highlight">🕵️ <strong>YOUR TURN!</strong> Examining Pile ${currentPile} (${viewingCards.length} cards)</span>` 
-                        : `<span>⏳ Waiting for <strong>${activePlayer?.name || 'opponent'}</strong> to choose...</span>`}
+                        : `<span>⏳ Waiting for <strong>${escapeHtml(activePlayer?.name || 'opponent')}</strong> to choose...</span>`}
                 </div>
                 <div class="grid-status-badge">
                     Draw Stack: <strong>${stack.length}</strong> cards
@@ -2007,16 +2141,16 @@ function renderWinstonDraftArena(room, player) {
                         ${viewingCards.map((card) => {
                             const price = getCardPrice(card, 'usd');
                             return `
-                                <div class="draft-card-item ${card.isFoil ? 'is-foil' : ''}" data-preview-img="${card.image_large || card.image}">
+                                <div class="draft-card-item ${card.isFoil ? 'is-foil' : ''}" data-preview-img="${escapeHtml(safeCardImg(card.image_large || card.image))}">
                                     <div class="draft-card-img-wrapper">
-                                        <img src="${card.image}" alt="${card.name}" loading="lazy" class="draft-card-img">
+                                        <img src="${escapeHtml(safeCardImg(card.image))}" alt="${escapeHtml(card.name)}" loading="lazy" class="draft-card-img">
                                         ${card.isFoil ? '<div class="booster-foil-overlay"></div><span class="booster-foil-tag">FOIL</span>' : ''}
-                                        <span class="booster-rarity-pill rarity-${card.rarity}">${card.rarity.toUpperCase()}</span>
-                                        <button type="button" class="inspect-mini-btn" onclick="event.stopPropagation(); window.inspectDraftCard('${card.id}')" title="Inspect 3D">🔍</button>
+                                        <span class="booster-rarity-pill rarity-${escapeHtml(card.rarity)}">${escapeHtml((card.rarity || '').toUpperCase())}</span>
+                                        <button type="button" class="inspect-mini-btn" data-inspect-card-id="${escapeHtml(card.id)}" title="Inspect 3D">🔍</button>
                                     </div>
                                     <div class="draft-card-footer">
-                                        <div class="draft-card-name" title="${card.name}">${card.name}</div>
-                                        <div class="draft-card-price">${formatCurrency(price, 'usd')}</div>
+                                        <div class="draft-card-name" title="${escapeHtml(card.name)}">${escapeHtml(card.name)}</div>
+                                        <div class="draft-card-price">${escapeHtml(formatCurrency(price, 'usd'))}</div>
                                     </div>
                                 </div>
                             `;
@@ -2075,13 +2209,16 @@ async function takeWinstonPile() {
     const nextPlayerId = nextPlayer?.id || (room.playerOrder ? room.playerOrder[nextIndex] : null);
 
     if (totalRemaining === 0) {
-        await update(ref(db, getDraftDbPath(currentDraftCode)), {
-            status: 'complete',
-            completedAt: Date.now(),
+        const updates = {
             ...piles,
             drawStack: stack,
             [`players/${effectivePlayerId}/pool`]: myPool
-        });
+        };
+        if (room.hostId === player.id) {
+            updates.status = 'complete';
+            updates.completedAt = Date.now();
+        }
+        await update(ref(db, getDraftDbPath(currentDraftCode)), updates);
     } else {
         await update(ref(db, getDraftDbPath(currentDraftCode)), {
             ...piles,
@@ -2142,13 +2279,16 @@ async function passWinstonPile() {
         const totalRemaining = piles.pile1.length + piles.pile2.length + piles.pile3.length + stack.length;
 
         if (totalRemaining === 0) {
-            await update(ref(db, getDraftDbPath(currentDraftCode)), {
-                status: 'complete',
-                completedAt: Date.now(),
+            const updates = {
                 ...piles,
                 drawStack: stack,
                 [`players/${effectivePlayerId}/pool`]: myPool
-            });
+            };
+            if (room.hostId === player.id) {
+                updates.status = 'complete';
+                updates.completedAt = Date.now();
+            }
+            await update(ref(db, getDraftDbPath(currentDraftCode)), updates);
         } else {
             await update(ref(db, getDraftDbPath(currentDraftCode)), {
                 ...piles,
@@ -2185,7 +2325,7 @@ function renderWinchesterDraftArena(room, player) {
                 <div class="pick-instruction">
                     ${isMyTurn 
                         ? `<span class="turn-highlight">🎯 <strong>YOUR TURN!</strong> Choose any pile to draft all of its face-up cards</span>` 
-                        : `<span>⏳ Waiting for <strong>${activePlayer?.name || 'opponent'}</strong> to choose a pile...</span>`}
+                        : `<span>⏳ Waiting for <strong>${escapeHtml(activePlayer?.name || 'opponent')}</strong> to choose a pile...</span>`}
                 </div>
                 <div class="grid-status-badge">
                     Draw Stack: <strong>${stack.length}</strong> cards
@@ -2199,9 +2339,9 @@ function renderWinchesterDraftArena(room, player) {
                         <div class="winchester-pile-column ${cards.length === 0 ? 'is-empty-pile' : ''}">
                             <div class="pile-header-bar">
                                 <span class="pile-title">Pile ${pNum} (${cards.length})</span>
-                                <button class="select-btn take-winchester-btn" 
+                                <button type="button" class="select-btn take-winchester-btn" 
                                         ${isMyTurn && cards.length > 0 ? '' : 'disabled'}
-                                        onclick="window.takeWinchesterPile(${pNum})">
+                                        data-winchester-pile="${pNum}">
                                     Take Pile ${pNum}
                                 </button>
                             </div>
@@ -2213,16 +2353,16 @@ function renderWinchesterDraftArena(room, player) {
                                 ` : cards.map((card) => {
                                     const price = getCardPrice(card, 'usd');
                                     return `
-                                        <div class="draft-card-item winchester-card-item ${card.isFoil ? 'is-foil' : ''}" data-preview-img="${card.image_large || card.image}">
+                                        <div class="draft-card-item winchester-card-item ${card.isFoil ? 'is-foil' : ''}" data-preview-img="${escapeHtml(safeCardImg(card.image_large || card.image))}">
                                             <div class="draft-card-img-wrapper">
-                                                <img src="${card.image}" alt="${card.name}" loading="lazy" class="draft-card-img">
+                                                <img src="${escapeHtml(safeCardImg(card.image))}" alt="${escapeHtml(card.name)}" loading="lazy" class="draft-card-img">
                                                 ${card.isFoil ? '<div class="booster-foil-overlay"></div><span class="booster-foil-tag">FOIL</span>' : ''}
-                                                <span class="booster-rarity-pill rarity-${card.rarity}">${card.rarity.toUpperCase()}</span>
-                                                <button type="button" class="inspect-mini-btn" onclick="event.stopPropagation(); window.inspectDraftCard('${card.id}')" title="Inspect 3D">🔍</button>
+                                                <span class="booster-rarity-pill rarity-${escapeHtml(card.rarity)}">${escapeHtml((card.rarity || '').toUpperCase())}</span>
+                                                <button type="button" class="inspect-mini-btn" data-inspect-card-id="${escapeHtml(card.id)}" title="Inspect 3D">🔍</button>
                                             </div>
                                             <div class="draft-card-footer">
-                                                <div class="draft-card-name" title="${card.name}">${card.name}</div>
-                                                <div class="draft-card-price">${formatCurrency(price, 'usd')}</div>
+                                                <div class="draft-card-name" title="${escapeHtml(card.name)}">${escapeHtml(card.name)}</div>
+                                                <div class="draft-card-price">${escapeHtml(formatCurrency(price, 'usd'))}</div>
                                             </div>
                                         </div>
                                     `;
@@ -2283,13 +2423,16 @@ async function takeWinchesterPile(pileNumber) {
     const nextPlayerId = nextPlayer?.id || (room.playerOrder ? room.playerOrder[nextIndex] : null);
 
     if (totalRemaining === 0) {
-        await update(ref(db, getDraftDbPath(currentDraftCode)), {
-            status: 'complete',
-            completedAt: Date.now(),
+        const updates = {
             ...piles,
             drawStack: stack,
             [`players/${effectivePlayerId}/pool`]: myPool
-        });
+        };
+        if (room.hostId === player.id) {
+            updates.status = 'complete';
+            updates.completedAt = Date.now();
+        }
+        await update(ref(db, getDraftDbPath(currentDraftCode)), updates);
     } else {
         await update(ref(db, getDraftDbPath(currentDraftCode)), {
             ...piles,
@@ -2492,11 +2635,14 @@ async function checkAndPassPacksAroundTable(roomCode) {
         const totalRounds = room.totalRounds || room.packsPerPlayer || 3;
 
         if (currentRound >= totalRounds) {
-            // All rounds finished: Draft Complete!
-            await update(ref(db, getDraftDbPath(roomCode)), {
-                status: 'complete',
-                completedAt: Date.now()
-            });
+            // All rounds finished: only host writes status/completedAt; non-host lets host onValue finalize
+            const player = getPlayerIdentity();
+            if (room.hostId === player.id) {
+                await update(ref(db, getDraftDbPath(roomCode)), {
+                    status: 'complete',
+                    completedAt: Date.now()
+                });
+            }
         } else {
             // Advance to next round
             const nextRound = currentRound + 1;
@@ -3054,11 +3200,11 @@ function renderDeckDoctorSection(mainDeckCards, addedBasicLands, pool, formatId)
             <!-- Health Diagnostic Alerts -->
             <div class="doctor-alerts-list">
                 ${issues.map(iss => `
-                    <div class="doctor-alert-row alert-${iss.type}">
+                    <div class="doctor-alert-row alert-${escapeHtml(iss.type)}">
                         <div class="alert-icon-col">${iss.icon}</div>
                         <div class="alert-content-col">
-                            <strong class="alert-title">${iss.title}</strong>
-                            <p class="alert-desc">${iss.desc}</p>
+                            <strong class="alert-title">${escapeHtml(iss.title)}</strong>
+                            <p class="alert-desc">${escapeHtml(iss.desc)}</p>
                         </div>
                     </div>
                 `).join('')}
@@ -3072,10 +3218,10 @@ function renderDeckDoctorSection(mainDeckCards, addedBasicLands, pool, formatId)
                         <div class="suggestion-chips-row">
                             ${candidateCuts.map(card => `
                                 <button type="button" class="doctor-candidate-chip cut-chip" 
-                                        onclick="window.highlightDeckDoctorCard(decodeURIComponent('${encodeURIComponent(card.name)}'))"
-                                        title="Click to locate ${card.name} in your deck">
-                                    <span>🔍 ${card.name}</span>
-                                    <span class="chip-cost">${card.mana_cost || '0'}</span>
+                                        data-doctor-highlight="${escapeHtml(card.name)}"
+                                        title="Click to locate ${escapeHtml(card.name)} in your deck">
+                                    <span>🔍 ${escapeHtml(card.name)}</span>
+                                    <span class="chip-cost">${escapeHtml(card.mana_cost || '0')}</span>
                                 </button>
                             `).join('')}
                         </div>
@@ -3088,10 +3234,10 @@ function renderDeckDoctorSection(mainDeckCards, addedBasicLands, pool, formatId)
                         <div class="suggestion-chips-row">
                             ${candidateAdds.map(card => `
                                 <button type="button" class="doctor-candidate-chip add-chip" 
-                                        onclick="window.addCardToMainDeck(decodeURIComponent('${encodeURIComponent(card.name)}'))"
-                                        title="Click to add ${card.name} from sideboard to deck">
-                                    <span>+ Add ${card.name}</span>
-                                    <span class="chip-cost">${card.mana_cost || '0'}</span>
+                                        data-add-main-card="${escapeHtml(card.name)}"
+                                        title="Click to add ${escapeHtml(card.name)} from sideboard to deck">
+                                    <span>+ Add ${escapeHtml(card.name)}</span>
+                                    <span class="chip-cost">${escapeHtml(card.mana_cost || '0')}</span>
                                 </button>
                             `).join('')}
                         </div>
@@ -3156,13 +3302,13 @@ function renderArenaColumnsMainDeck(mainDeckCards) {
                             ${groups.length === 0 ? `
                                 <div class="arena-col-empty">-</div>
                             ` : groups.map(({ card, count }) => `
-                                <div class="arena-card-tile rarity-${card.rarity} ${card.isFoil ? 'is-foil' : ''}"
-                                     data-card-name="${encodeURIComponent(card.name)}"
-                                     data-preview-img="${card.image_large || card.image}"
-                                     onclick="window.removeCardFromMainDeck(decodeURIComponent('${encodeURIComponent(card.name)}'))">
+                                <div class="arena-card-tile rarity-${escapeHtml(card.rarity)} ${card.isFoil ? 'is-foil' : ''}"
+                                     data-card-name="${escapeHtml(encodeURIComponent(card.name))}"
+                                     data-preview-img="${escapeHtml(safeCardImg(card.image_large || card.image))}"
+                                     data-remove-main-card="${escapeHtml(card.name)}">
                                     <div class="tile-rarity-stripe"></div>
                                     <div class="tile-cost">${formatManaCostSymbols(card.mana_cost)}</div>
-                                    <div class="tile-name" title="${card.name}">${card.name}</div>
+                                    <div class="tile-name" title="${escapeHtml(card.name)}">${escapeHtml(card.name)}</div>
                                     ${count > 1 ? `<span class="tile-copies">${count}x</span>` : ''}
                                     <button type="button" class="tile-remove-btn" title="Remove to Sideboard">-</button>
                                 </div>
@@ -3258,8 +3404,8 @@ function renderDraftDeckWorkspace(pool, formatId) {
                     <div class="land-adder-header">
                         <span class="analytics-title">Basic Lands (${totalLands})</span>
                         <div class="land-adder-actions">
-                            <button class="auto-land-link highlight-action" onclick="window.addRecommendedLands('${formatId}')" title="Auto-fill recommended lands: ${recLands.summary}">⚡ Add Recommended Lands (${recLands.summary || '17 Lands'})</button>
-                            <button class="auto-land-link" onclick="window.autoAddBasicLands('${formatId}')">Equal Split</button>
+                            <button type="button" class="auto-land-link highlight-action" data-rec-lands-format="${escapeHtml(formatId)}" title="Auto-fill recommended lands: ${escapeHtml(recLands.summary)}">⚡ Add Recommended Lands (${escapeHtml(recLands.summary || '17 Lands')})</button>
+                            <button type="button" class="auto-land-link" data-auto-lands-format="${escapeHtml(formatId)}">Equal Split</button>
                         </div>
                     </div>
                     <div class="land-pills-row">
@@ -3268,8 +3414,8 @@ function renderDraftDeckWorkspace(pool, formatId) {
                                 <span class="land-sym">${land}</span>
                                 <span class="land-num">${addedBasicLands[land]}</span>
                                 <div class="land-btn-group">
-                                    <button class="land-adjust-btn" onclick="window.addDraftBasicLand('${land}')">+</button>
-                                    <button class="land-adjust-btn" onclick="window.removeDraftBasicLand('${land}')">-</button>
+                                    <button type="button" class="land-adjust-btn" data-land-add="${land}">+</button>
+                                    <button type="button" class="land-adjust-btn" data-land-remove="${land}">-</button>
                                 </div>
                             </div>
                         `).join('')}
@@ -3300,33 +3446,33 @@ function renderDraftDeckWorkspace(pool, formatId) {
             <div class="deck-sort-toolbar">
                 <div class="deck-layout-group">
                     <span class="sort-label">Layout:</span>
-                    <button class="deck-filter-pill ${deckLayoutMode === 'columns' ? 'active' : ''}" onclick="window.setDeckLayoutMode('columns')">📊 Mana Columns</button>
-                    <button class="deck-filter-pill ${deckLayoutMode === 'grid' ? 'active' : ''}" onclick="window.setDeckLayoutMode('grid')">▦ Grid View</button>
+                    <button type="button" class="deck-filter-pill ${deckLayoutMode === 'columns' ? 'active' : ''}" data-deck-layout="columns">📊 Mana Columns</button>
+                    <button type="button" class="deck-filter-pill ${deckLayoutMode === 'grid' ? 'active' : ''}" data-deck-layout="grid">▦ Grid View</button>
                 </div>
 
                 <div class="deck-sort-group">
                     <span class="sort-label">Sort:</span>
-                    <button class="deck-filter-pill ${deckSortMode === 'cmc' ? 'active' : ''}" onclick="window.setDeckSortMode('cmc')">🔢 Mana Cost</button>
-                    <button class="deck-filter-pill ${deckSortMode === 'color' ? 'active' : ''}" onclick="window.setDeckSortMode('color')">🎨 Color</button>
-                    <button class="deck-filter-pill ${deckSortMode === 'rarity' ? 'active' : ''}" onclick="window.setDeckSortMode('rarity')">💎 Rarity</button>
-                    <button class="deck-filter-pill ${deckSortMode === 'type' ? 'active' : ''}" onclick="window.setDeckSortMode('type')">🃏 Card Type</button>
-                    <button class="deck-filter-pill ${deckSortMode === 'name' ? 'active' : ''}" onclick="window.setDeckSortMode('name')">🔤 Name A-Z</button>
+                    <button type="button" class="deck-filter-pill ${deckSortMode === 'cmc' ? 'active' : ''}" data-deck-sort="cmc">🔢 Mana Cost</button>
+                    <button type="button" class="deck-filter-pill ${deckSortMode === 'color' ? 'active' : ''}" data-deck-sort="color">🎨 Color</button>
+                    <button type="button" class="deck-filter-pill ${deckSortMode === 'rarity' ? 'active' : ''}" data-deck-sort="rarity">💎 Rarity</button>
+                    <button type="button" class="deck-filter-pill ${deckSortMode === 'type' ? 'active' : ''}" data-deck-sort="type">🃏 Card Type</button>
+                    <button type="button" class="deck-filter-pill ${deckSortMode === 'name' ? 'active' : ''}" data-deck-sort="name">🔤 Name A-Z</button>
                 </div>
 
                 <div class="deck-size-group">
                     <span class="sort-label">Size:</span>
-                    <button class="deck-size-btn ${deckCardSize === 'small' ? 'active' : ''}" onclick="window.setDeckCardSize('small')" title="Smaller cards">🔍 S</button>
-                    <button class="deck-size-btn ${deckCardSize === 'normal' ? 'active' : ''}" onclick="window.setDeckCardSize('normal')" title="Normal card size">🔍 M</button>
-                    <button class="deck-size-btn ${deckCardSize === 'large' ? 'active' : ''}" onclick="window.setDeckCardSize('large')" title="Larger cards">🔍 L</button>
+                    <button type="button" class="deck-size-btn ${deckCardSize === 'small' ? 'active' : ''}" data-deck-size="small" title="Smaller cards">🔍 S</button>
+                    <button type="button" class="deck-size-btn ${deckCardSize === 'normal' ? 'active' : ''}" data-deck-size="normal" title="Normal card size">🔍 M</button>
+                    <button type="button" class="deck-size-btn ${deckCardSize === 'large' ? 'active' : ''}" data-deck-size="large" title="Larger cards">🔍 L</button>
                 </div>
 
                 <div class="deck-quick-actions">
-                    <button class="preview-toggle-btn ${hoverPreviewEnabled ? 'active' : ''}" onclick="window.toggleHoverPreview()" title="Turn floating card hover preview on or off">
+                    <button type="button" class="preview-toggle-btn ${hoverPreviewEnabled ? 'active' : ''}" onclick="window.toggleHoverPreview()" title="Turn floating card hover preview on or off">
                         ${hoverPreviewEnabled ? '👁️ Preview: ON' : '👁️ Preview: OFF'}
                     </button>
-                    <button class="secondary-btn btn-compact highlight-gold" onclick="window.addRecommendedLands('${formatId}')">⚡ Rec. Lands</button>
-                    <button class="secondary-btn btn-compact" onclick="window.addAllCardsToDeck()">➕ Add All</button>
-                    <button class="secondary-btn btn-compact" onclick="window.clearMainDeck()">🧹 Clear Deck</button>
+                    <button type="button" class="secondary-btn btn-compact highlight-gold" data-rec-lands-format="${escapeHtml(formatId)}">⚡ Rec. Lands</button>
+                    <button type="button" class="secondary-btn btn-compact" onclick="window.addAllCardsToDeck()">➕ Add All</button>
+                    <button type="button" class="secondary-btn btn-compact" onclick="window.clearMainDeck()">🧹 Clear Deck</button>
                 </div>
             </div>
 
@@ -3369,18 +3515,18 @@ function renderDraftDeckWorkspace(pool, formatId) {
                         <div class="draft-pool-grid">
                             ${sortedMain.map(({ card, count }) => `
                                 <div class="draft-card-item in-main-deck ${card.isFoil ? 'is-foil' : ''}" 
-                                     data-card-name="${encodeURIComponent(card.name)}"
-                                     data-preview-img="${card.image_large || card.image}"
-                                     onclick="window.removeCardFromMainDeck(decodeURIComponent('${encodeURIComponent(card.name)}'))">
+                                     data-card-name="${escapeHtml(encodeURIComponent(card.name))}"
+                                     data-preview-img="${escapeHtml(safeCardImg(card.image_large || card.image))}"
+                                     data-remove-main-card="${escapeHtml(card.name)}">
                                      <div class="draft-card-img-wrapper">
-                                        <img src="${card.image}" alt="${card.name}" loading="lazy" class="draft-card-img">
+                                        <img src="${escapeHtml(safeCardImg(card.image))}" alt="${escapeHtml(card.name)}" loading="lazy" class="draft-card-img">
                                         ${count > 1 ? `<div class="card-copies-badge">${count}x</div>` : ''}
                                         ${card.isFoil ? '<div class="booster-foil-overlay"></div><span class="booster-foil-tag">FOIL</span>' : ''}
-                                        <span class="booster-rarity-pill rarity-${card.rarity}">${card.rarity.toUpperCase()}</span>
-                                        <button type="button" class="inspect-mini-btn" onclick="event.stopPropagation(); window.inspectDraftCard('${card.id}')" title="Inspect 3D">🔍</button>
+                                        <span class="booster-rarity-pill rarity-${escapeHtml(card.rarity)}">${escapeHtml((card.rarity || '').toUpperCase())}</span>
+                                        <button type="button" class="inspect-mini-btn" data-inspect-card-id="${escapeHtml(card.id)}" title="Inspect 3D">🔍</button>
                                     </div>
                                     <div class="draft-card-footer">
-                                        <div class="draft-card-name" title="${card.name}">${card.name}</div>
+                                        <div class="draft-card-name" title="${escapeHtml(card.name)}">${escapeHtml(card.name)}</div>
                                         <button type="button" class="deck-card-action-btn remove-btn">Remove -</button>
                                     </div>
                                 </div>
@@ -3426,21 +3572,21 @@ function renderDraftDeckWorkspace(pool, formatId) {
                             const role = detectCardRole(card);
                             return `
                                 <div class="draft-card-item in-sideboard ${card.isFoil ? 'is-foil' : ''}" 
-                                     data-card-name="${encodeURIComponent(card.name)}"
-                                     data-preview-img="${card.image_large || card.image}"
-                                     onclick="window.addCardToMainDeck(decodeURIComponent('${encodeURIComponent(card.name)}'))">
+                                     data-card-name="${escapeHtml(encodeURIComponent(card.name))}"
+                                     data-preview-img="${escapeHtml(safeCardImg(card.image_large || card.image))}"
+                                     data-add-main-card="${escapeHtml(card.name)}">
                                     <div class="draft-card-img-wrapper">
-                                        <img src="${card.image}" alt="${card.name}" loading="lazy" class="draft-card-img">
+                                        <img src="${escapeHtml(safeCardImg(card.image))}" alt="${escapeHtml(card.name)}" loading="lazy" class="draft-card-img">
                                         ${count > 1 ? `<div class="card-copies-badge">${count}x</div>` : ''}
                                         ${card.isFoil ? '<div class="booster-foil-overlay"></div><span class="booster-foil-tag">FOIL</span>' : ''}
-                                        <span class="booster-rarity-pill rarity-${card.rarity}">${card.rarity.toUpperCase()}</span>
-                                        <button type="button" class="inspect-mini-btn" onclick="event.stopPropagation(); window.inspectDraftCard('${card.id}')" title="Inspect 3D">🔍</button>
+                                        <span class="booster-rarity-pill rarity-${escapeHtml(card.rarity)}">${escapeHtml((card.rarity || '').toUpperCase())}</span>
+                                        <button type="button" class="inspect-mini-btn" data-inspect-card-id="${escapeHtml(card.id)}" title="Inspect 3D">🔍</button>
                                     </div>
                                     <div class="draft-card-signals">
                                         ${role.tags.map(t => `<span class="signal-badge badge-${t.type}">${t.label}</span>`).join('')}
                                     </div>
                                     <div class="draft-card-footer">
-                                        <div class="draft-card-name" title="${card.name}">${card.name}</div>
+                                        <div class="draft-card-name" title="${escapeHtml(card.name)}">${escapeHtml(card.name)}</div>
                                         <button type="button" class="deck-card-action-btn add-btn">+ Add (${count})</button>
                                     </div>
                                 </div>
@@ -3481,6 +3627,7 @@ export function mountDeckBuilder(cards, formatId = 'traditional_draft', containe
             ${renderDraftDeckWorkspace(myDraftedPool, formatId)}
         </div>
     `;
+    bindBoosterDraftEvents(targetContainer);
 }
 
 // Refresh deck view across modes
@@ -3756,7 +3903,7 @@ function renderDraftDeckbuildingView(room, root) {
                     <button class="preview-toggle-btn ${hoverPreviewEnabled ? 'active' : ''}" onclick="window.toggleHoverPreview()" title="Turn floating card hover preview on or off">
                         ${hoverPreviewEnabled ? '👁️ Preview: ON' : '👁️ Preview: OFF'}
                     </button>
-                    <span class="draft-room-code-tag">Room: ${room.code}</span>
+                    <span class="draft-room-code-tag">Room: ${escapeHtml(room.code)}</span>
                     <button class="breadcrumb-btn" onclick="window.leaveDraftRoom()" style="margin-left: 10px;">
                         <span>🚪</span> Exit Room
                     </button>
@@ -3771,6 +3918,7 @@ function renderDraftDeckbuildingView(room, root) {
             ${renderDraftDeckWorkspace(myDraftedPool, room.format)}
         </div>
     `;
+    bindBoosterDraftEvents(root);
 }
 
 // Render Rochester Open Face Snake Draft Arena
@@ -3798,7 +3946,7 @@ function renderRochesterDraftArena(room, player) {
                 <div class="pick-instruction">
                     ${isMyTurn 
                         ? `<span class="turn-highlight">👁️ <strong>YOUR TURN!</strong> Choose any face-up card from the table</span>` 
-                        : `<span>⏳ Waiting for <strong>${activePlayer?.name || 'opponent'}</strong> to pick a card...</span>`}
+                        : `<span>⏳ Waiting for <strong>${escapeHtml(activePlayer?.name || 'opponent')}</strong> to pick a card...</span>`}
                 </div>
                 <div class="grid-status-badge">
                     Pack <strong>${packNum}</strong> of <strong>${totalPacks}</strong> (${pack.length} cards left in pack)
@@ -3809,7 +3957,7 @@ function renderRochesterDraftArena(room, player) {
                 <span class="order-label">Snake Turn Order:</span>
                 ${playersList.map((p, idx) => `
                     <span class="player-pass-chip ${idx === activePlayerIndex ? 'picking' : ''}">
-                        ${idx === activePlayerIndex ? '🎯' : ''} ${p.name}
+                        ${idx === activePlayerIndex ? '🎯' : ''} ${escapeHtml(p.name)}
                     </span>
                 `).join('')}
             </div>
@@ -3819,20 +3967,20 @@ function renderRochesterDraftArena(room, player) {
                     const price = getCardPrice(card, 'usd');
                     return `
                         <div class="draft-card-item ${card.isFoil ? 'is-foil' : ''} ${isMyTurn ? 'rochester-selectable' : ''}" 
-                             data-preview-img="${card.image_large || card.image}"
-                             onclick="${isMyTurn ? `window.pickRochesterCard(${idx})` : ''}">
+                             data-preview-img="${escapeHtml(safeCardImg(card.image_large || card.image))}"
+                             ${isMyTurn ? `data-rochester-pick="${idx}"` : ''}>
                             <div class="draft-card-img-wrapper">
-                                <img src="${card.image}" alt="${card.name}" loading="lazy" class="draft-card-img">
+                                <img src="${escapeHtml(safeCardImg(card.image))}" alt="${escapeHtml(card.name)}" loading="lazy" class="draft-card-img">
                                 ${card.isFoil ? '<div class="booster-foil-overlay"></div><span class="booster-foil-tag">FOIL</span>' : ''}
-                                <span class="booster-rarity-pill rarity-${card.rarity}">${card.rarity.toUpperCase()}</span>
-                                <button type="button" class="inspect-mini-btn" onclick="event.stopPropagation(); window.inspectDraftCard('${card.id}')" title="Inspect 3D">🔍</button>
+                                <span class="booster-rarity-pill rarity-${escapeHtml(card.rarity)}">${escapeHtml((card.rarity || '').toUpperCase())}</span>
+                                <button type="button" class="inspect-mini-btn" data-inspect-card-id="${escapeHtml(card.id)}" title="Inspect 3D">🔍</button>
                             </div>
                             <div class="draft-card-footer">
-                                <div class="draft-card-name" title="${card.name}">${card.name}</div>
-                                <div class="draft-card-price">${formatCurrency(price, 'usd')}</div>
+                                <div class="draft-card-name" title="${escapeHtml(card.name)}">${escapeHtml(card.name)}</div>
+                                <div class="draft-card-price">${escapeHtml(formatCurrency(price, 'usd'))}</div>
                             </div>
                             ${isMyTurn ? `
-                                <button class="select-btn rochester-pick-btn" onclick="event.stopPropagation(); window.pickRochesterCard(${idx})">
+                                <button type="button" class="select-btn rochester-pick-btn" data-rochester-pick="${idx}">
                                     ✓ Draft Card
                                 </button>
                             ` : ''}
@@ -3879,12 +4027,15 @@ async function pickRochesterCard(cardIdx) {
         const remainingPacks = [...(room.rochesterPacks || [])];
         if (remainingPacks.length === 0) {
             // All Rochester packs finished!
-            await update(ref(db, getDraftDbPath(currentDraftCode)), {
-                status: 'complete',
-                completedAt: Date.now(),
+            const updates = {
                 activeRochesterPack: [],
                 [`players/${effectivePlayerId}/pool`]: myPool
-            });
+            };
+            if (room.hostId === player.id) {
+                updates.status = 'complete';
+                updates.completedAt = Date.now();
+            }
+            await update(ref(db, getDraftDbPath(currentDraftCode)), updates);
         } else {
             // Open next pack on table
             const nextPack = remainingPacks.shift();

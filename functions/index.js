@@ -1,10 +1,177 @@
 const http = require("http");
+const https = require("https");
+const crypto = require("crypto");
+const { URL } = require("url");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onValueUpdated, onValueCreated, onValueDeleted, onValueWritten } = require("firebase-functions/v2/database");
 const admin = require("firebase-admin");
-const { DEFAULT_HEADERS, fetchWithRetry } = require("./http.js");
-admin.initializeApp();
+const {
+    DEFAULT_HEADERS,
+    ROOM_ID_RE,
+    SAFE_ID_RE,
+    SET_CODE_RE,
+    DISCORD_WEBHOOK_RE,
+    HttpError,
+    getAllowedOrigins,
+    applyCors,
+    verifyBearerToken,
+    checkRateLimit,
+    enforceRateLimit,
+    isSafeHttpsUrl,
+    normalizeSafeHttpsUrl,
+    escapeDiscordMarkdown,
+    sanitizeText,
+    fetchWithRetry
+} = require("./http.js");
+if (!admin.apps.length) {
+    admin.initializeApp();
+}
+
+const MAX_SET_PAGES = 25;
+const activeSimulations = new Map();
+const ALLOWED_DISCORD_DECK_HOSTS = ["archidekt.com", "www.archidekt.com", "moxfield.com", "www.moxfield.com"];
+const RESERVED_PROTO_KEYS = new Set([
+    "__proto__",
+    "constructor",
+    "prototype",
+    "toString",
+    "valueOf",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+    "__defineGetter__",
+    "__defineSetter__",
+    "__lookupGetter__",
+    "__lookupSetter__"
+]);
+
+function isPlainObject(val) {
+    return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+function assertValidRoomId(roomId) {
+    if (typeof roomId !== "string" || !ROOM_ID_RE.test(roomId)) {
+        throw new HttpsError("invalid-argument", "Invalid room ID format.");
+    }
+}
+
+function assertValidSafeId(id, label = "ID") {
+    if (typeof id !== "string" || !SAFE_ID_RE.test(id) || RESERVED_PROTO_KEYS.has(id)) {
+        throw new HttpsError("invalid-argument", `Invalid ${label} format.`);
+    }
+}
+
+function parseStrictNumber(val) {
+    if (typeof val === "number") {
+        return Number.isFinite(val) ? val : null;
+    }
+    if (typeof val === "string") {
+        const trimmed = val.trim();
+        if (!trimmed) return null;
+        const parsed = Number(trimmed);
+        return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+}
+
+function clampInt(val, min, max, fallback) {
+    if (val === undefined || val === null || val === "") return fallback;
+    const parsed = Number(val);
+    if (!Number.isFinite(parsed)) return fallback;
+    const intVal = Math.trunc(parsed);
+    if (intVal < min) return min;
+    if (intVal > max) return max;
+    return intVal;
+}
+
+function clampFloat(val, min, max, fallback) {
+    if (val === undefined || val === null || val === "") return fallback;
+    const parsed = Number(val);
+    if (!Number.isFinite(parsed)) return fallback;
+    if (parsed < min) return min;
+    if (parsed > max) return max;
+    return parsed;
+}
+
+function sanitizeDraftSettings(rawSettings, existingCreatedAt = null, { allowIndependent = false, initialStatus = "rolling" } = {}) {
+    if (!isPlainObject(rawSettings)) {
+        throw new HttpsError("invalid-argument", "Invalid settings object.");
+    }
+
+    const allowedModes = ["commander_draft", "set_draft", "prerelease_sealed"];
+    const draftMode = rawSettings.draftMode !== undefined ? String(rawSettings.draftMode) : "commander_draft";
+    if (!allowedModes.includes(draftMode)) {
+        throw new HttpsError("invalid-argument", "Invalid draftMode.");
+    }
+
+    const allowedFormats = allowIndependent
+        ? ["independent", "async_draft", "snake_draft", "burn_draft", "prerelease_sealed"]
+        : ["async_draft", "snake_draft", "burn_draft", "prerelease_sealed"];
+    const defaultFormat = draftMode === "prerelease_sealed" ? "prerelease_sealed" : (allowIndependent ? "independent" : "async_draft");
+    const draftFormat = rawSettings.draftFormat !== undefined ? String(rawSettings.draftFormat) : defaultFormat;
+    if (!allowedFormats.includes(draftFormat)) {
+        throw new HttpsError("invalid-argument", "Unsupported draftFormat.");
+    }
+
+    const currency = rawSettings.currency === "usd" ? "usd" : "eur";
+    const allowedSelectionModes = ["both", "random", "manual"];
+    const selectionMode = allowedSelectionModes.includes(rawSettings.selectionMode) ? rawSettings.selectionMode : "both";
+
+    let draftSet = "";
+    if (rawSettings.draftSet !== undefined && rawSettings.draftSet !== null && rawSettings.draftSet !== "") {
+        if (typeof rawSettings.draftSet !== "string" || rawSettings.draftSet.trim().length > 60 || !/^[A-Za-z0-9\s:'-]{1,60}$/.test(rawSettings.draftSet.trim())) {
+            throw new HttpsError("invalid-argument", "Invalid draftSet format.");
+        }
+        draftSet = rawSettings.draftSet.trim();
+    }
+
+    let draftSetName = "";
+    if (rawSettings.draftSetName !== undefined && rawSettings.draftSetName !== null) {
+        if (typeof rawSettings.draftSetName !== "string") {
+            throw new HttpsError("invalid-argument", "Invalid draftSetName.");
+        }
+        draftSetName = rawSettings.draftSetName.replace(/[\x00-\x1F\x7F]/g, "").trim().slice(0, 80);
+    }
+
+    const customBannedCards = typeof rawSettings.customBannedCards === "string"
+        ? rawSettings.customBannedCards.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "").slice(0, 2000)
+        : "";
+    const customAllowedCards = typeof rawSettings.customAllowedCards === "string"
+        ? rawSettings.customAllowedCards.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "").slice(0, 2000)
+        : "";
+
+    let numOptions = clampInt(rawSettings.numOptions, 1, 10, 3);
+    if (draftFormat === "burn_draft" && numOptions < 2) numOptions = 2;
+
+    return {
+        draftMode,
+        draftFormat,
+        draftSet,
+        draftSetName,
+        currency,
+        budget: clampFloat(rawSettings.budget, 0, 10000, 0),
+        deckBudget: clampFloat(rawSettings.deckBudget, 0, 100000, 50),
+        includeCmdr: rawSettings.includeCmdr !== undefined ? Boolean(rawSettings.includeCmdr) : true,
+        minRank: clampInt(rawSettings.minRank, 0, 100000, 0),
+        maxRank: clampInt(rawSettings.maxRank, 0, 100000, 0),
+        noPartner: Boolean(rawSettings.noPartner),
+        numOptions,
+        packsPerPlayer: clampInt(rawSettings.packsPerPlayer, 1, 6, 3),
+        packSize: clampInt(rawSettings.packSize, 1, 20, 15),
+        snakePoolSize: clampInt(rawSettings.snakePoolSize, 2, 30, 15),
+        maxRerolls: clampInt(rawSettings.maxRerolls, 0, 20, 1),
+        selectionMode,
+        blindDraft: Boolean(rawSettings.blindDraft),
+        maxBracket: clampInt(rawSettings.maxBracket, 0, 5, 5),
+        customBannedCards,
+        customAllowedCards,
+        createdAt: existingCreatedAt || Date.now(),
+        status: initialStatus,
+        revealed: false
+    };
+}
 
 function extractAll(obj, results = []) {
     if (!obj) return results;
@@ -109,14 +276,38 @@ async function performArchiveSync() {
 }
 
 async function verifyIsAdmin(auth) {
-    if (!auth) {
-        throw new HttpsError('unauthenticated', 'The function must be called while authenticated.');
+    if (!auth || !auth.uid) {
+        throw new HttpsError("unauthenticated", "The function must be called while authenticated.");
     }
+    const provider = auth.token?.firebase?.sign_in_provider;
+    if (!provider || provider === "anonymous") {
+        throw new HttpsError("permission-denied", "Anonymous accounts cannot access admin functions.");
+    }
+    if (provider === "password" && auth.token?.email_verified !== true) {
+        throw new HttpsError("permission-denied", "Verified email required for admin access.");
+    }
+
+    let userRecord;
+    try {
+        userRecord = await admin.auth().getUser(auth.uid);
+    } catch (err) {
+        throw new HttpsError("unauthenticated", "Unable to verify user session.");
+    }
+    if (!userRecord || userRecord.disabled) {
+        throw new HttpsError("permission-denied", "Account is disabled.");
+    }
+    if (userRecord.tokensValidAfterTime) {
+        const validAfterSec = Math.floor(new Date(userRecord.tokensValidAfterTime).getTime() / 1000);
+        if ((auth.token?.auth_time || 0) < validAfterSec) {
+            throw new HttpsError("unauthenticated", "Session has been revoked. Please sign in again.");
+        }
+    }
+
     const adminRef = admin.database().ref(`admins/${auth.uid}`);
-    const adminSnap = await adminRef.once('value');
+    const adminSnap = await adminRef.once("value");
     if (!adminSnap.exists() || adminSnap.val() !== true) {
-        console.log(`Admin verification failed for UID: ${auth.uid}`); // Server-side log for debugging
-        throw new HttpsError('permission-denied', 'You do not have sufficient permissions to perform this action.');
+        console.log(`Admin verification failed for UID: ${auth.uid}`);
+        throw new HttpsError("permission-denied", "You do not have sufficient permissions to perform this action.");
     }
 }
 
@@ -146,7 +337,7 @@ exports.cleanupInactiveRooms = onSchedule({
             roomsSnap.forEach(child => {
                 const room = child.val();
                 const code = child.key;
-                if (!room) return;
+                if (!room || typeof code !== "string" || !ROOM_ID_RE.test(code)) return;
 
                 const playerCount = room.players ? Object.keys(room.players).length : 0;
                 // STRICT SAFETY: Do NOT prune any room that has players!
@@ -157,6 +348,7 @@ exports.cleanupInactiveRooms = onSchedule({
                 if (playerCount === 0 && (!createdAt || (now - createdAt > maxGhostRoomAgeMs))) {
                     updates[`rooms/${code}`] = null;
                     updates[`webhooks/${code}`] = null;
+                    updates[`room_secret_picks/${code}`] = null;
                 }
             });
 
@@ -193,170 +385,250 @@ exports.cleanupInactiveRooms = onSchedule({
     }
 });
 
-// Feedback & Bug Reports endpoint -> sends directly to crackerslad@gmail.com and saves in DB
-exports.submitFeedback = onRequest({ cors: true, timeoutSeconds: 60 }, async (req, res) => {
-    // Enable CORS headers
-    res.set("Access-Control-Allow-Origin", "*");
-    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
-    res.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
-
-    if (req.method === "OPTIONS") {
-        res.status(204).send("");
-        return;
-    }
-
-    if (req.method !== "POST") {
-        res.status(405).json({ error: "Method not allowed" });
-        return;
-    }
+// Feedback & Bug Reports endpoint -> saves in DB and optionally dispatches to configured FEEDBACK_WEBHOOK_URL
+exports.submitFeedback = onRequest({ cors: false, timeoutSeconds: 60 }, async (req, res) => {
+    if (!applyCors(req, res, ["POST", "OPTIONS"])) return;
 
     try {
-        const { name, email, category, message, appVersion, pageUrl } = req.body || {};
-
-        if (!message || typeof message !== "string" || message.trim().length === 0) {
-            res.status(400).json({ error: "Message is required." });
-            return;
+        let decoded = null;
+        try {
+            decoded = await verifyBearerToken(req, admin, { allowAnonymous: true, optional: true, checkRevoked: true });
+        } catch (authErr) {
+            if (authErr instanceof HttpError) {
+                return res.status(authErr.statusCode).json({ error: authErr.publicMessage });
+            }
+            return res.status(401).json({ error: "Invalid authentication token." });
         }
+
+        const rawIp = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || req.ip || "unknown").split(",")[0].trim();
+        const ipHash = crypto.createHash("sha256").update(rawIp).digest("hex").slice(0, 16);
+        const rateKey = decoded?.uid ? `uid_${decoded.uid}` : `ip_${ipHash}`;
+        const rateCheck = checkRateLimit(`fb:${rateKey}`, 5, 15 * 60 * 1000);
+        if (!rateCheck.allowed) {
+            return res.status(429).json({ error: "Too many feedback submissions. Please try again later." });
+        }
+
+        const body = req.body;
+        if (!isPlainObject(body)) {
+            return res.status(400).json({ error: "Invalid request body." });
+        }
+
+        const { name, email, category, message, appVersion, pageUrl } = body;
+
+        const cleanMessage = sanitizeText(message, { maxLen: 4000, stripNewlines: false, fieldName: "message", required: true });
+        const cleanName = name !== undefined && name !== null && name !== ""
+            ? sanitizeText(name, { maxLen: 100, fieldName: "name" })
+            : "Anonymous";
+        const cleanEmail = email !== undefined && email !== null && email !== ""
+            ? sanitizeText(email, { maxLen: 150, fieldName: "email" })
+            : "";
+        const cleanCategory = category !== undefined && category !== null && category !== ""
+            ? sanitizeText(category, { maxLen: 50, fieldName: "category" })
+            : "General Feedback";
+        const cleanAppVersion = appVersion !== undefined && appVersion !== null && appVersion !== ""
+            ? sanitizeText(appVersion, { maxLen: 20, fieldName: "appVersion" })
+            : "12.2";
+        const cleanPageUrl = pageUrl !== undefined && pageUrl !== null && pageUrl !== ""
+            ? sanitizeText(pageUrl, { maxLen: 250, fieldName: "pageUrl" })
+            : "";
 
         const feedbackId = `fb_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
         const timestamp = Date.now();
         const cleanPayload = {
             id: feedbackId,
-            name: (name || "Anonymous").substring(0, 100),
-            email: (email || "").substring(0, 150),
-            category: (category || "General Feedback").substring(0, 50),
-            message: message.substring(0, 4000),
-            appVersion: (appVersion || "8.4").substring(0, 20),
-            pageUrl: (pageUrl || "").substring(0, 250),
+            name: cleanName,
+            email: cleanEmail,
+            category: cleanCategory,
+            message: cleanMessage,
+            appVersion: cleanAppVersion,
+            pageUrl: cleanPageUrl,
             timestamp,
-            ip: req.headers["x-forwarded-for"] || req.socket.remoteAddress || ""
+            uid: decoded?.uid || null,
+            ipHash
         };
 
-        // 1. Record feedback permanently in Realtime Database under /feedback
         await admin.database().ref(`feedback/${feedbackId}`).set(cleanPayload);
 
-        // 2. Dispatch email to crackerslad@gmail.com
-        try {
-            const emailSubject = `[Commander Challenge ${cleanPayload.category}] from ${cleanPayload.name}`;
-            const emailBody = JSON.stringify({
-                _subject: emailSubject,
-                _template: "box",
-                _captcha: "false",
-                Category: cleanPayload.category,
-                Name: cleanPayload.name,
-                Email: cleanPayload.email || "Not provided",
-                Message: cleanPayload.message,
-                Version: cleanPayload.appVersion,
-                Page: cleanPayload.pageUrl,
-                Timestamp: new Date(timestamp).toUTCString()
-            });
-
-            const fsResp = await fetch("https://formsubmit.co/ajax/crackerslad@gmail.com", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "Origin": "https://edhchallenge.com",
-                    "Referer": "https://edhchallenge.com/"
-                },
-                body: emailBody
-            });
-            const fsData = await fsResp.json().catch(() => ({}));
-            if (fsData && fsData.success !== "true" && fsData.success !== true) {
-                console.warn("[submitFeedback] FormSubmit returned warning:", fsData);
+        const webhookUrl = process.env.FEEDBACK_WEBHOOK_URL;
+        if (webhookUrl && isSafeHttpsUrl(webhookUrl)) {
+            try {
+                await fetchWithRetry(webhookUrl, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "Accept": "application/json" },
+                    body: JSON.stringify({
+                        id: feedbackId,
+                        category: cleanPayload.category,
+                        name: cleanPayload.name,
+                        message: cleanPayload.message,
+                        appVersion: cleanPayload.appVersion,
+                        timestamp: new Date(timestamp).toUTCString()
+                    }),
+                    timeoutMs: 5000
+                }, 1);
+            } catch (dispatchErr) {
+                console.warn("[submitFeedback] Optional webhook dispatch warning (data saved in DB):", dispatchErr.message);
             }
-        } catch (emailErr) {
-            console.warn("[submitFeedback] Email dispatch warning (data saved in DB):", emailErr.message);
         }
 
-        res.status(200).json({ success: true, id: feedbackId });
+        return res.status(200).json({ success: true, id: feedbackId });
     } catch (err) {
+        if (err instanceof HttpError) {
+            return res.status(err.statusCode).json({ error: err.publicMessage });
+        }
         console.error("[submitFeedback] Error recording feedback:", err);
-        res.status(500).json({ error: "Failed to record feedback" });
+        return res.status(500).json({ error: "Failed to record feedback." });
     }
 });
 
-
-exports.manualArchiveSync = onCall({ timeoutSeconds: 540, memory: "1GiB", cpu: 1 }, async (request) => {
+exports.manualArchiveSync = onCall({ cors: getAllowedOrigins(), timeoutSeconds: 540, memory: "1GiB", cpu: 1 }, async (request) => {
     await verifyIsAdmin(request.auth);
     await performArchiveSync();
     return { success: true };
 });
 
-exports.checkAdminStatus = onCall(async (request) => {
-    if (!request.auth) {
-        throw new HttpsError('unauthenticated', 'The function must be called while authenticated.');
+exports.checkAdminStatus = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    if (!request.auth || !request.auth.uid) {
+        throw new HttpsError("unauthenticated", "The function must be called while authenticated.");
+    }
+    const provider = request.auth.token?.firebase?.sign_in_provider;
+    if (!provider || provider === "anonymous") {
+        return { isAdmin: false };
+    }
+    if (provider === "password" && request.auth.token?.email_verified !== true) {
+        return { isAdmin: false };
     }
 
-    const uid = request.auth.uid;
-    const adminRef = admin.database().ref(`admins/${uid}`);
-    const adminSnap = await adminRef.once('value');
+    let userRecord;
+    try {
+        userRecord = await admin.auth().getUser(request.auth.uid);
+    } catch (e) {
+        throw new HttpsError("unauthenticated", "Unable to verify user session.");
+    }
+    if (!userRecord || userRecord.disabled) {
+        return { isAdmin: false };
+    }
+    if (userRecord.tokensValidAfterTime) {
+        const validAfterSec = Math.floor(new Date(userRecord.tokensValidAfterTime).getTime() / 1000);
+        if ((request.auth.token?.auth_time || 0) < validAfterSec) {
+            throw new HttpsError("unauthenticated", "Session has been revoked. Please sign in again.");
+        }
+    }
 
+    const adminSnap = await admin.database().ref(`admins/${request.auth.uid}`).once("value");
     return { isAdmin: adminSnap.exists() && adminSnap.val() === true };
 });
 
-exports.getAdminData = onCall(async (request) => {
+exports.getAdminData = onCall({ cors: getAllowedOrigins() }, async (request) => {
     await verifyIsAdmin(request.auth);
 
     const db = admin.database();
     const [roomsSnap, statsSnap, usersSnap] = await Promise.all([
-        db.ref('rooms').once('value'),
-        db.ref('stats').once('value'),
-        db.ref('users').once('value')
+        db.ref("rooms").once("value"),
+        db.ref("stats").once("value"),
+        db.ref("users").once("value")
     ]);
 
-    const usersData = usersSnap.val() || {};
+    const rawUsers = usersSnap.val() || {};
+    const providerByUid = {};
 
     try {
-        const uids = Object.keys(usersData);
-        // Fetch Auth data in batches of 100 for all existing users
+        const uids = Object.keys(rawUsers);
         for (let i = 0; i < uids.length; i += 100) {
             const batchUids = uids.slice(i, i + 100).map(uid => ({ uid }));
             const userRecords = await admin.auth().getUsers(batchUids);
 
             userRecords.users.forEach(record => {
-                let provider = 'Unknown';
+                let provider = "Unknown";
                 if (record.providerData && record.providerData.length > 0) {
                     const pid = record.providerData[0].providerId;
-                    if (pid === 'google.com') provider = 'Google';
-                    else if (pid === 'oidc.discord') provider = 'Discord';
+                    if (pid === "google.com") provider = "Google";
+                    else if (pid === "oidc.discord") provider = "Discord";
                     else provider = pid;
                 }
-                if (usersData[record.uid]) {
-                    if (!usersData[record.uid].profile) usersData[record.uid].profile = {};
-                    if (!usersData[record.uid].profile.provider) usersData[record.uid].profile.provider = provider;
-                }
+                providerByUid[record.uid] = provider;
             });
         }
     } catch (e) {
         console.error("Failed to fetch auth providers for users:", e);
     }
 
+    const redactedUsers = {};
+    for (const [uid, uData] of Object.entries(rawUsers)) {
+        if (!uData || typeof uData !== "object") continue;
+        const fcmMap = (uData.fcmTokens && typeof uData.fcmTokens === "object") ? uData.fcmTokens : {};
+        const pushPlatforms = Array.from(new Set(
+            Object.values(fcmMap).map(v => (typeof v === "string" && v.trim()) ? v.trim() : "Legacy")
+        ));
+        const redactedFcmTokens = {};
+        Object.values(fcmMap).forEach((v, idx) => {
+            redactedFcmTokens[`redacted_${idx}`] = (typeof v === "string" && v.trim()) ? v.trim() : "Legacy";
+        });
+
+        redactedUsers[uid] = {
+            profile: {
+                nickname: uData.profile?.nickname || null,
+                provider: uData.profile?.provider || providerByUid[uid] || "Unknown"
+            },
+            stats: {
+                wins: Number(uData.stats?.wins || 0)
+            },
+            pushPlatforms,
+            hasPushTokens: Object.keys(fcmMap).length > 0,
+            fcmTokens: redactedFcmTokens
+        };
+    }
+
+    const rawRooms = roomsSnap.val() || {};
+    const redactedRooms = {};
+    for (const [code, room] of Object.entries(rawRooms)) {
+        if (!room || typeof room !== "object") continue;
+        const redactedPlayers = {};
+        if (room.players && typeof room.players === "object") {
+            for (const [pId, pData] of Object.entries(room.players)) {
+                if (!pData || typeof pData !== "object") continue;
+                redactedPlayers[pId] = {
+                    name: pData.name || "Unknown",
+                    isHost: Boolean(pData.isHost)
+                };
+            }
+        }
+        redactedRooms[code] = {
+            settings: room.settings ? {
+                createdAt: room.settings.createdAt || null,
+                status: room.settings.status || "waiting",
+                draftFormat: room.settings.draftFormat || null,
+                draftMode: room.settings.draftMode || null
+            } : null,
+            players: redactedPlayers
+        };
+    }
+
     return {
-        rooms: roomsSnap.val() || {},
+        rooms: redactedRooms,
         stats: statsSnap.val() || {},
-        users: usersData
+        users: redactedUsers
     };
 });
 
-exports.adminDeleteRoom = onCall(async (request) => {
+exports.adminDeleteRoom = onCall({ cors: getAllowedOrigins() }, async (request) => {
     await verifyIsAdmin(request.auth);
 
-    const roomId = request.data.roomId;
-    if (!roomId) throw new HttpsError('invalid-argument', 'Room ID required.');
+    const roomId = request.data?.roomId;
+    assertValidRoomId(roomId);
 
     const db = admin.database();
     await db.ref(`rooms/${roomId}`).remove();
     await db.ref(`webhooks/${roomId}`).remove();
+    await db.ref(`room_secret_picks/${roomId}`).remove();
 
     return { success: true };
 });
 
-exports.adminPruneRooms = onCall(async (request) => {
+exports.adminPruneRooms = onCall({ cors: getAllowedOrigins() }, async (request) => {
     await verifyIsAdmin(request.auth);
 
     const db = admin.database();
-    const snap = await db.ref('rooms').once('value');
+    const snap = await db.ref("rooms").once("value");
     const rooms = snap.val() || {};
     let deletedCount = 0;
     const now = Date.now();
@@ -364,19 +636,21 @@ exports.adminPruneRooms = onCall(async (request) => {
     const updates = {};
 
     for (const [code, data] of Object.entries(rooms)) {
+        if (!ROOM_ID_RE.test(code)) continue;
         const pCount = data.players ? Object.keys(data.players).length : 0;
         let cTime = now;
         if (data.settings && data.settings.createdAt) cTime = data.settings.createdAt;
         else if (data.players) {
             const hostEntry = Object.entries(data.players).find(([k, v]) => v.isHost);
             if (hostEntry) {
-                const parsedTime = parseInt(hostEntry[0]);
+                const parsedTime = parseInt(hostEntry[0], 10);
                 if (!isNaN(parsedTime) && parsedTime > 1600000000000) cTime = parsedTime;
             }
         }
         if (pCount === 0 || (now - cTime > thirtyDays) || !data.settings) {
             updates[`rooms/${code}`] = null;
             updates[`webhooks/${code}`] = null;
+            updates[`room_secret_picks/${code}`] = null;
             deletedCount++;
         }
     }
@@ -386,13 +660,13 @@ exports.adminPruneRooms = onCall(async (request) => {
     return { deletedCount };
 });
 
-exports.adminViewRoom = onCall(async (request) => {
+exports.adminViewRoom = onCall({ cors: getAllowedOrigins() }, async (request) => {
     await verifyIsAdmin(request.auth);
 
-    const roomId = request.data.roomId;
-    if (!roomId) throw new HttpsError('invalid-argument', 'Room ID required.');
+    const roomId = request.data?.roomId;
+    assertValidRoomId(roomId);
 
-    const snap = await admin.database().ref(`rooms/${roomId}`).once('value');
+    const snap = await admin.database().ref(`rooms/${roomId}`).once("value");
     return { room: snap.val() };
 });
 
@@ -429,16 +703,16 @@ async function resolveScryfallSetCode(input) {
     }
 
     const raw = String(input).trim().toLowerCase();
-    if (/^[a-z0-9]{3,5}$/i.test(raw)) {
+    if (SET_CODE_RE.test(raw)) {
         return raw;
     }
 
     if (cachedScryfallSets && cachedScryfallSets.length > 0) {
         const exact = cachedScryfallSets.find(s => s.code.toLowerCase() === raw || s.name.toLowerCase() === raw);
-        if (exact) return exact.code;
+        if (exact && SET_CODE_RE.test(exact.code.toLowerCase())) return exact.code.toLowerCase();
 
         const partial = cachedScryfallSets.find(s => s.name.toLowerCase().includes(raw) || raw.includes(s.name.toLowerCase()));
-        if (partial) return partial.code;
+        if (partial && SET_CODE_RE.test(partial.code.toLowerCase())) return partial.code.toLowerCase();
     }
 
     const commonMap = {
@@ -469,11 +743,15 @@ async function resolveScryfallSetCode(input) {
         }
     }
 
-    return raw.substring(0, 5);
+    const fallback = raw.replace(/[^a-z0-9]/g, "").substring(0, 6);
+    return SET_CODE_RE.test(fallback) ? fallback : "";
 }
 
 async function fetchBoosterCardsForSet(setCode) {
     const cleanSet = await resolveScryfallSetCode(setCode);
+    if (!cleanSet || !SET_CODE_RE.test(cleanSet)) {
+        throw new HttpsError("invalid-argument", "A valid MTG set code is required.");
+    }
     const boosterCards = [];
     const fetchHeaders = { 'User-Agent': 'CommanderChallenge/1.0', 'Accept': 'application/json' };
     let sUrl = `https://api.scryfall.com/cards/search?q=set%3A${encodeURIComponent(cleanSet)}+is%3Abooster+-is:basic`;
@@ -483,12 +761,15 @@ async function fetchBoosterCardsForSet(setCode) {
         res = await fetch(sUrl, { headers: fetchHeaders });
     }
 
-    while (sUrl) {
+    let pageCount = 0;
+    while (sUrl && pageCount < MAX_SET_PAGES) {
+        pageCount++;
         if (!res) res = await fetch(sUrl, { headers: fetchHeaders });
         if (!res.ok) break;
         const data = await res.json();
         if (data.data) boosterCards.push(...data.data);
-        sUrl = data.has_more ? data.next_page : null;
+        const nextPage = data.has_more ? data.next_page : null;
+        sUrl = (typeof nextPage === "string" && nextPage.startsWith("https://api.scryfall.com/")) ? nextPage : null;
         res = null;
         if (sUrl) await new Promise(r => setTimeout(r, 100));
     }
@@ -497,7 +778,7 @@ async function fetchBoosterCardsForSet(setCode) {
 
 async function fetchSetCardsByRarity(setCode) {
     const cleanSet = await resolveScryfallSetCode(setCode);
-    if (!cleanSet) {
+    if (!cleanSet || !SET_CODE_RE.test(cleanSet)) {
         throw new HttpsError('invalid-argument', 'A valid MTG set code is required.');
     }
 
@@ -508,27 +789,26 @@ async function fetchSetCardsByRarity(setCode) {
     const allCards = [];
     const fetchHeaders = { 'User-Agent': 'CommanderChallenge/1.0', 'Accept': 'application/json' };
 
-    // Search query for non-basic cards from the set
     let sUrl = `https://api.scryfall.com/cards/search?q=set%3A${encodeURIComponent(cleanSet)}+is%3Abooster+-is:basic`;
     let res = await fetch(sUrl, { headers: fetchHeaders });
 
-    // Fallback if is:booster returned nothing
     if (!res.ok) {
         sUrl = `https://api.scryfall.com/cards/search?q=set%3A${encodeURIComponent(cleanSet)}+-is:basic`;
         res = await fetch(sUrl, { headers: fetchHeaders });
     }
 
-    // Secondary fallback for entire set
     if (!res.ok) {
         sUrl = `https://api.scryfall.com/cards/search?q=set%3A${encodeURIComponent(cleanSet)}`;
         res = await fetch(sUrl, { headers: fetchHeaders });
     }
 
     if (!res.ok) {
-        throw new HttpsError('not-found', `Could not find cards for set "${setCode}" (code: ${cleanSet}). Please choose another set.`);
+        throw new HttpsError('not-found', `Could not find cards for set "${cleanSet}". Please choose another set.`);
     }
 
-    while (sUrl) {
+    let pageCount = 0;
+    while (sUrl && pageCount < MAX_SET_PAGES) {
+        pageCount++;
         if (!res) res = await fetch(sUrl, { headers: fetchHeaders });
         if (!res.ok) break;
 
@@ -554,7 +834,8 @@ async function fetchSetCardsByRarity(setCode) {
                 else commons.push(formattedCard);
             });
         }
-        sUrl = data.has_more ? data.next_page : null;
+        const nextPage = data.has_more ? data.next_page : null;
+        sUrl = (typeof nextPage === "string" && nextPage.startsWith("https://api.scryfall.com/")) ? nextPage : null;
         res = null;
         if (sUrl) await new Promise(r => setTimeout(r, 100));
     }
@@ -577,23 +858,24 @@ async function fetchSetCardsByRarity(setCode) {
 let cachedArchives = null;
 let archivesFetchTime = 0;
 
-exports.hostStartInteractiveDraft = onCall(async (request) => {
-    const { roomId, settings } = request.data;
+exports.hostStartInteractiveDraft = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    const { roomId, settings } = request.data || {};
     if (!roomId || !settings) {
-        throw new HttpsError('invalid-argument', 'Room ID and settings are required.');
+        throw new HttpsError("invalid-argument", "Room ID and settings are required.");
     }
 
-    await verifyIsHost(roomId, request.auth);
-
+    const players = await verifyIsHost(roomId, request.auth);
     const db = admin.database();
 
-    const playersSnap = await db.ref(`rooms/${roomId}/players`).once('value');
-    const players = playersSnap.val() || {};
     let playerIds = Object.keys(players);
     const N = playerIds.length;
     if (N === 0) {
-        throw new HttpsError('failed-precondition', 'Cannot start a draft with no players.');
+        throw new HttpsError("failed-precondition", "Cannot start a draft with no players.");
     }
+
+    const createdAtSnap = await db.ref(`rooms/${roomId}/settings/createdAt`).once("value");
+    const existingCreatedAt = createdAtSnap.exists() ? createdAtSnap.val() : null;
+    const cleanSettings = sanitizeDraftSettings(settings, existingCreatedAt, { allowIndependent: false, initialStatus: "rolling" });
 
     // Randomize the player order for the draft (Fisher-Yates shuffle)
     for (let i = playerIds.length - 1; i > 0; i--) {
@@ -601,7 +883,6 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
         [playerIds[i], playerIds[j]] = [playerIds[j], playerIds[i]];
     }
 
-    // Format card helper (used for both commander draft and interactive set draft)
     const formatCard = (c) => ({
         name: c.name,
         image_uris: { normal: c.image_uris?.normal || c.card_faces?.[0]?.image_uris?.normal || "" },
@@ -614,53 +895,56 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
         type_line: c.type_line || ""
     });
 
-    let {
-        numOptions = 3,
-        currency = 'eur',
-        budget = 0,
-        noPartner = false,
-        maxRank = 0,
-        minRank = 0
-    } = settings;
-    numOptions = parseInt(numOptions, 10) || 3;
-    budget = parseFloat(budget) || 0;
-    maxRank = parseInt(maxRank, 10) || 0;
-    minRank = parseInt(minRank, 10) || 0;
+    const numOptions = cleanSettings.numOptions;
+    const currency = cleanSettings.currency;
+    const budget = cleanSettings.budget;
+    const noPartner = cleanSettings.noPartner;
+    const maxRank = cleanSettings.maxRank;
+    const minRank = cleanSettings.minRank;
     let pool = [];
 
-    // Base structure for the unified interactive draft engine
+    const clearBlindUpdates = {
+        [`room_secret_picks/${roomId}`]: null
+    };
+    for (const pId of playerIds) {
+        clearBlindUpdates[`rooms/${roomId}/players/${pId}/blindLocked`] = null;
+        clearBlindUpdates[`rooms/${roomId}/players/${pId}/hasLockedCommander`] = null;
+    }
+
     const activeDraftPayload = {
-        format: settings.draftFormat,
+        format: cleanSettings.draftFormat,
         createdAt: Date.now(),
         isComplete: false,
         playerOrder: playerIds,
-        draftMode: settings.draftMode || 'commander_draft',
+        draftMode: cleanSettings.draftMode,
         settingsOverride: {}
     };
 
-    if (settings.draftFormat === 'prerelease_sealed' || settings.draftMode === 'prerelease_sealed') {
-        if (!settings.draftSet) {
-            throw new HttpsError('invalid-argument', 'A set must be selected for Prerelease Sealed.');
+    if (cleanSettings.draftFormat === "prerelease_sealed" || cleanSettings.draftMode === "prerelease_sealed") {
+        if (!cleanSettings.draftSet) {
+            throw new HttpsError("invalid-argument", "A set must be selected for Prerelease Sealed.");
         }
-        const { commons, uncommons, rares, mythics, allRaresMythics } = await fetchSetCardsByRarity(settings.draftSet);
+        const resolvedSet = await resolveScryfallSetCode(cleanSettings.draftSet);
+        if (!resolvedSet || !SET_CODE_RE.test(resolvedSet)) {
+            throw new HttpsError("invalid-argument", "Invalid draftSet code.");
+        }
+        cleanSettings.draftSet = resolvedSet;
+        if (!cleanSettings.draftSetName) cleanSettings.draftSetName = resolvedSet.toUpperCase();
+
+        const { commons, uncommons, rares, mythics, allRaresMythics } = await fetchSetCardsByRarity(resolvedSet);
 
         const playerPools = {};
         const playerUpdates = {};
         const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-        // Generate authentic 6-pack sealed pool per player (84 cards + 1 promo rare/mythic = 85 cards)
         for (const playerId of playerIds) {
             const playerSealedPool = [];
-
-            // 6 Booster Packs
             for (let pack = 0; pack < 6; pack++) {
                 const packCards = [];
-                // 1 Rare or Mythic
                 const isMythic = mythics.length > 0 && Math.random() < 0.125;
                 const rareCard = isMythic ? pickRandom(mythics) : pickRandom(rares.length > 0 ? rares : allRaresMythics);
                 packCards.push(rareCard);
 
-                // 3 Uncommons (distinct within this single pack)
                 const usedInPack = new Set([rareCard.name]);
                 for (let u = 0; u < 3; u++) {
                     let uncom;
@@ -673,7 +957,6 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
                     packCards.push(uncom);
                 }
 
-                // 10 Commons (distinct within this single pack)
                 for (let c = 0; c < 10; c++) {
                     let com;
                     let attempts = 0;
@@ -688,7 +971,6 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
                 playerSealedPool.push(...packCards);
             }
 
-            // 1 Foil Stamped Prerelease Promo Rare/Mythic
             const promoCard = pickRandom(allRaresMythics);
             playerSealedPool.push({ ...promoCard, isPromo: true });
 
@@ -698,51 +980,64 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
 
         activeDraftPayload.playerPools = playerPools;
         activeDraftPayload.draftGoal = 1;
-        activeDraftPayload.draftMode = 'prerelease_sealed';
-        activeDraftPayload.format = 'independent';
+        activeDraftPayload.draftMode = "prerelease_sealed";
+        activeDraftPayload.format = "independent";
 
-        activeDraftPayload.settingsOverride = {
-            draftFormat: 'prerelease_sealed',
-            draftMode: 'prerelease_sealed',
-            draftSet: settings.draftSet,
-            draftSetName: settings.draftSetName || settings.draftSet,
+        const sealedSettings = {
+            ...cleanSettings,
+            draftFormat: "prerelease_sealed",
+            draftMode: "prerelease_sealed",
             numOptions: 1,
             maxRerolls: 0,
-            selectionMode: 'manual',
+            selectionMode: "manual",
             budget: 0,
             deckBudget: 0,
             minRank: 0,
             maxRank: 0,
             noPartner: false,
             blindDraft: false,
-            status: 'rolling'
+            status: "rolling",
+            revealed: false
         };
+        activeDraftPayload.settingsOverride = sealedSettings;
 
         const updates = {
-            [`rooms/${roomId}/settings`]: { ...settings, ...activeDraftPayload.settingsOverride, status: 'rolling' },
+            ...clearBlindUpdates,
+            [`rooms/${roomId}/settings`]: sealedSettings,
             [`rooms/${roomId}/activeDraft`]: activeDraftPayload,
             ...playerUpdates
         };
 
         await db.ref().update(updates);
-        await db.ref('stats').update({ commandersRolled: admin.database.ServerValue.increment(N * 1) });
+        await db.ref("stats").update({ commandersRolled: admin.database.ServerValue.increment(N * 1) });
 
         return { success: true };
 
-    } else if (settings.draftMode === 'set_draft' && settings.draftSet) {
-        // SET DRAFT logic (interactive drafting from an MTG set)
-        pool = await fetchBoosterCardsForSet(settings.draftSet);
+    } else if (cleanSettings.draftMode === "set_draft") {
+        if (!cleanSettings.draftSet) {
+            throw new HttpsError("invalid-argument", "A set must be selected for Set Draft.");
+        }
+        if (!["async_draft", "snake_draft", "burn_draft"].includes(cleanSettings.draftFormat)) {
+            throw new HttpsError("invalid-argument", `Unsupported draftFormat '${cleanSettings.draftFormat}' for set_draft.`);
+        }
+        const resolvedSet = await resolveScryfallSetCode(cleanSettings.draftSet);
+        if (!resolvedSet || !SET_CODE_RE.test(resolvedSet)) {
+            throw new HttpsError("invalid-argument", "Invalid draftSet code.");
+        }
+        cleanSettings.draftSet = resolvedSet;
+
+        pool = await fetchBoosterCardsForSet(resolvedSet);
         if (!pool || pool.length === 0) {
-            throw new HttpsError('not-found', `No cards found for set ${settings.draftSet}`);
+            throw new HttpsError("not-found", `No cards found for set ${resolvedSet}`);
         }
 
         const existingNames = new Set();
         const packs = [];
-        const totalPacks = N * (settings.packsPerPlayer || 3);
+        const totalPacks = N * cleanSettings.packsPerPlayer;
 
         for (let i = 0; i < totalPacks; i++) {
             const packCards = [];
-            for (let j = 0; j < (settings.packSize || 15); j++) {
+            for (let j = 0; j < cleanSettings.packSize; j++) {
                 let card; let attempts = 0;
                 do {
                     card = pool[Math.floor(Math.random() * pool.length)];
@@ -754,8 +1049,7 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
             packs.push({ id: `pack_${i}`, cards: packCards });
         }
 
-        // Distribute packs for interactive set draft (async/snake/burn)
-        if (settings.draftFormat === 'async_draft') {
+        if (cleanSettings.draftFormat === "async_draft") {
             const queues = {};
             const drafted = {};
             playerIds.forEach((id) => {
@@ -768,12 +1062,12 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
             }
             activeDraftPayload.queues = queues;
             activeDraftPayload.drafted = drafted;
-            activeDraftPayload.draftGoal = (settings.packsPerPlayer || 3) * (settings.packSize || 15);
-        } else if (settings.draftFormat === 'snake_draft') {
+            activeDraftPayload.draftGoal = cleanSettings.packsPerPlayer * cleanSettings.packSize;
+        } else if (cleanSettings.draftFormat === "snake_draft") {
             const pickOrder = [];
-            const rounds = settings.numOptions || 3;
+            const rounds = numOptions;
             for (let round = 0; round < rounds; round++) {
-                let roundOrder = [...playerIds];
+                const roundOrder = [...playerIds];
                 if (round % 2 !== 0) roundOrder.reverse();
                 pickOrder.push(...roundOrder);
             }
@@ -785,7 +1079,7 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
             activeDraftPayload.turn = 0;
             activeDraftPayload.drafted = drafted;
             activeDraftPayload.draftGoal = rounds;
-        } else if (settings.draftFormat === 'burn_draft') {
+        } else if (cleanSettings.draftFormat === "burn_draft") {
             const queues = {};
             const drafted = {};
             playerIds.forEach((id, i) => {
@@ -798,109 +1092,85 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
         }
 
         const updates = {
-            [`rooms/${roomId}/settings`]: { ...settings, status: 'rolling' },
+            ...clearBlindUpdates,
+            [`rooms/${roomId}/settings`]: cleanSettings,
             [`rooms/${roomId}/activeDraft`]: activeDraftPayload
         };
         await db.ref().update(updates);
-        await db.ref('stats').update({ commandersRolled: admin.database.ServerValue.increment(N * (settings.numOptions || 3)) });
+        await db.ref("stats").update({ commandersRolled: admin.database.ServerValue.increment(N * numOptions) });
 
         return { success: true };
 
-    } else { // Commander Draft (existing logic)
+    } else {
+        if (!["async_draft", "snake_draft", "burn_draft"].includes(cleanSettings.draftFormat)) {
+            throw new HttpsError("invalid-argument", `Unsupported draftFormat '${cleanSettings.draftFormat}' for commander_draft.`);
+        }
+
         const now = Date.now();
         if (!cachedArchives || (now - archivesFetchTime > 12 * 60 * 60 * 1000)) {
-            const archivesSnap = await db.ref('global_archives/cards').once('value');
+            const archivesSnap = await db.ref("global_archives/cards").once("value");
             cachedArchives = archivesSnap.val() || [];
             archivesFetchTime = now;
         }
         const archives = cachedArchives;
 
-        if (settings.draftFormat === 'burn_draft' && numOptions < 2) numOptions = 2; // Burn drafts mathematically require at least 2 cards
-
         pool = archives.filter(card => {
-            const price = currency === 'eur' ? card.prices.eur : card.prices.usd;
-            if (parseFloat(budget) !== 0 && price >= parseFloat(budget)) return false;
+            const price = currency === "eur" ? card.prices.eur : card.prices.usd;
+            if (budget !== 0 && price >= budget) return false;
             if (noPartner && card.isPartner) return false;
             if (maxRank !== 0 && card.rank_edhrec < maxRank) return false;
             if (minRank !== 0 && card.rank_edhrec > minRank) return false;
             return true;
-        }).map(formatCard); // Apply formatCard here for consistency
-    }
+        }).map(formatCard);
 
-    // If it's not prerelease_sealed, apply the existing interactive draft logic
-    if (settings.draftFormat !== 'prerelease_sealed') {
-        let requiredPool;
-        if (settings.draftMode === 'set_draft') {
-            const packsPerPlayer = settings.packsPerPlayer || 3;
-            const packSize = settings.packSize || 15;
-            requiredPool = N * packsPerPlayer * packSize;
-        } else {
-            requiredPool = N * numOptions;
-        }
-
-        if (settings.draftFormat === 'snake_draft') {
-            requiredPool = settings.snakePoolSize || 15;
-            if (requiredPool < N * numOptions) requiredPool = N * numOptions; // Ensure pool supports requested picks
+        let requiredPool = N * numOptions;
+        if (cleanSettings.draftFormat === "snake_draft") {
+            requiredPool = Math.max(cleanSettings.snakePoolSize, N * numOptions);
         }
 
         if (pool.length < requiredPool) {
-            throw new HttpsError('failed-precondition', `Not enough commanders in the Archives for this draft! Found ${pool.length}, need ${requiredPool}.`);
+            throw new HttpsError("failed-precondition", `Not enough commanders in the Archives for this draft! Found ${pool.length}, need ${requiredPool}.`);
         }
 
-        if (settings.draftFormat === 'async_draft') {
-            const isSetDraft = settings.draftMode === 'set_draft';
-            const packsPerPlayer = isSetDraft ? (settings.packsPerPlayer || 3) : 1;
-            const packSize = isSetDraft ? (settings.packSize || 15) : numOptions;
-            const totalPacks = N * packsPerPlayer;
-
+        if (cleanSettings.draftFormat === "async_draft") {
             const existingNames = new Set();
             const packs = [];
-            for (let i = 0; i < totalPacks; i++) {
+            for (let i = 0; i < N; i++) {
                 const packCards = [];
-                for (let j = 0; j < packSize; j++) {
+                for (let j = 0; j < numOptions; j++) {
                     let card; let attempts = 0;
                     do {
                         card = pool[Math.floor(Math.random() * pool.length)];
                         attempts++;
-                    } while (!isSetDraft && existingNames.has(card.name) && attempts < 100);
+                    } while (existingNames.has(card.name) && attempts < 100);
 
                     packCards.push(formatCard(card));
-                    if (!isSetDraft) existingNames.add(card.name);
+                    existingNames.add(card.name);
                 }
                 packs.push({ id: `pack_${i}`, cards: packCards });
             }
 
             const queues = {};
             const drafted = {};
-            playerIds.forEach((id) => {
-                queues[id] = [];
+            playerIds.forEach((id, i) => {
+                queues[id] = [packs[i]];
                 drafted[id] = [];
             });
 
-            // Distribute packs
-            for (let i = 0; i < totalPacks; i++) {
-                const playerIndex = i % N;
-                queues[playerIds[playerIndex]].push(packs[i]);
-            }
-
             activeDraftPayload.queues = queues;
             activeDraftPayload.drafted = drafted;
-            activeDraftPayload.draftGoal = packsPerPlayer * packSize;
-        } else if (settings.draftFormat === 'snake_draft') {
-            if (settings.draftMode === 'set_draft') {
-                throw new HttpsError('unimplemented', `Set Drafts are not yet supported for the 'Snake Draft' format.`);
-            }
+            activeDraftPayload.draftGoal = numOptions;
+        } else if (cleanSettings.draftFormat === "snake_draft") {
             const existingNames = new Set();
             const poolCards = [];
-
-            let poolSize = settings.snakePoolSize || 15;
-            if (poolSize < N * numOptions) poolSize = N * numOptions;
-            if (poolSize > 30) poolSize = 30;
+            const poolSize = Math.min(30, Math.max(cleanSettings.snakePoolSize, N * numOptions));
 
             for (let i = 0; i < poolSize; i++) {
                 let card; let attempts = 0;
-                do { card = pool[Math.floor(Math.random() * pool.length)]; attempts++; }
-                while (existingNames.has(card.name) && attempts < 100);
+                do {
+                    card = pool[Math.floor(Math.random() * pool.length)];
+                    attempts++;
+                } while (existingNames.has(card.name) && attempts < 100);
 
                 poolCards.push(formatCard(card));
                 existingNames.add(card.name);
@@ -909,7 +1179,7 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
             const pickOrder = [];
             const rounds = numOptions;
             for (let round = 0; round < rounds; round++) {
-                let roundOrder = [...playerIds];
+                const roundOrder = [...playerIds];
                 if (round % 2 !== 0) roundOrder.reverse();
                 pickOrder.push(...roundOrder);
             }
@@ -921,18 +1191,17 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
             activeDraftPayload.turn = 0;
             activeDraftPayload.drafted = drafted;
             activeDraftPayload.draftGoal = rounds;
-        } else if (settings.draftFormat === 'burn_draft') {
-            if (settings.draftMode === 'set_draft') {
-                throw new HttpsError('unimplemented', `Set Drafts are not yet supported for the 'Burn Draft' format.`);
-            }
+        } else if (cleanSettings.draftFormat === "burn_draft") {
             const existingNames = new Set();
             const packs = [];
             for (let i = 0; i < N; i++) {
                 const packCards = [];
                 for (let j = 0; j < numOptions; j++) {
                     let card; let attempts = 0;
-                    do { card = pool[Math.floor(Math.random() * pool.length)]; attempts++; }
-                    while (existingNames.has(card.name) && attempts < 100);
+                    do {
+                        card = pool[Math.floor(Math.random() * pool.length)];
+                        attempts++;
+                    } while (existingNames.has(card.name) && attempts < 100);
 
                     packCards.push(formatCard(card));
                     existingNames.add(card.name);
@@ -943,132 +1212,207 @@ exports.hostStartInteractiveDraft = onCall(async (request) => {
             const queues = {};
             const drafted = {};
             playerIds.forEach((id, i) => {
-                queues[id] = [packs[i]]; drafted[id] = [];
+                queues[id] = [packs[i]];
+                drafted[id] = [];
             });
 
             activeDraftPayload.queues = queues;
             activeDraftPayload.drafted = drafted;
             activeDraftPayload.draftGoal = 1;
         }
-        await db.ref(`rooms/${roomId}`).update({ settings, activeDraft: activeDraftPayload });
-        await db.ref('stats').update({ commandersRolled: admin.database.ServerValue.increment(N * numOptions) });
+
+        await db.ref().update({
+            ...clearBlindUpdates,
+            [`rooms/${roomId}/settings`]: cleanSettings,
+            [`rooms/${roomId}/activeDraft`]: activeDraftPayload
+        });
+        await db.ref("stats").update({ commandersRolled: admin.database.ServerValue.increment(N * numOptions) });
     }
 
     return { success: true };
 });
 
 async function verifyIsHost(roomId, auth) {
-    if (!auth) throw new HttpsError('unauthenticated', 'Not authenticated.');
-    const snap = await admin.database().ref(`rooms/${roomId}/players`).once('value');
-    const players = snap.val() || {};
-    // Check if any player in the room is marked as host AND has a matching UID
-    const isHost = Object.values(players).some(p => p.uid === auth.uid && p.isHost);
-    if (!isHost) throw new HttpsError('permission-denied', 'Only the Host can perform this action.');
-    return players;
+    if (!auth || !auth.uid) throw new HttpsError("unauthenticated", "Not authenticated.");
+    assertValidRoomId(roomId);
+    const db = admin.database();
+    const [hostUidSnap, playersSnap] = await Promise.all([
+        db.ref(`rooms/${roomId}/hostUid`).once("value"),
+        db.ref(`rooms/${roomId}/players`).once("value")
+    ]);
+    if (!hostUidSnap.exists() || hostUidSnap.val() !== auth.uid) {
+        throw new HttpsError("permission-denied", "Only the Host can perform this action.");
+    }
+    return playersSnap.val() || {};
 }
 
-exports.hostKickPlayer = onCall(async (request) => {
-    const { roomId, targetId } = request.data;
-    if (!roomId || !targetId) throw new HttpsError('invalid-argument', 'Missing parameters.');
-    await verifyIsHost(roomId, request.auth);
-
-    await admin.database().ref(`rooms/${roomId}/players/${targetId}`).remove();
-    return { success: true };
-});
-
-exports.hostClearPlayer = onCall(async (request) => {
-    const { roomId, targetId } = request.data;
-    if (!roomId || !targetId) throw new HttpsError('invalid-argument', 'Missing parameters.');
-    await verifyIsHost(roomId, request.auth);
-
-    await admin.database().ref(`rooms/${roomId}/players/${targetId}`).update({
-        selected: null, image: null, display_rank: null, scryfall_uri: null, deck: null, deckPrice: null, lockedDeckPrice: null, deckSize: null, deckSalt: null, isLegal: null, generated: null, rerollCount: 0, sealedPool: null
-    });
-    return { success: true };
-});
-
-exports.hostResetLobby = onCall(async (request) => {
-    const { roomId } = request.data;
-    if (!roomId) throw new HttpsError('invalid-argument', 'Missing parameters.');
+exports.hostKickPlayer = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    const { roomId, targetId } = request.data || {};
+    if (!roomId || !targetId) throw new HttpsError("invalid-argument", "Missing parameters.");
+    assertValidSafeId(targetId, "targetId");
     const players = await verifyIsHost(roomId, request.auth);
 
-    let updates = {};
+    const targetPlayer = Object.hasOwn(players, targetId) ? players[targetId] : null;
+    if (!targetPlayer) {
+        throw new HttpsError("not-found", "Target player not found.");
+    }
+    if (targetId === request.auth.uid || targetPlayer.uid === request.auth.uid) {
+        throw new HttpsError("failed-precondition", "Host cannot kick themselves.");
+    }
+
+    const updates = {
+        [`rooms/${roomId}/players/${targetId}`]: null
+    };
+    const targetUid = targetPlayer.uid || targetId;
+    if (SAFE_ID_RE.test(targetUid) && !RESERVED_PROTO_KEYS.has(targetUid)) {
+        updates[`rooms/${roomId}/memberUids/${targetUid}`] = null;
+        updates[`room_secret_picks/${roomId}/${targetUid}`] = null;
+        updates[`users/${targetUid}/joinedRooms/${roomId}`] = null;
+    }
+
+    await admin.database().ref().update(updates);
+    return { success: true };
+});
+
+exports.hostClearPlayer = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    const { roomId, targetId } = request.data || {};
+    if (!roomId || !targetId) throw new HttpsError("invalid-argument", "Missing parameters.");
+    assertValidSafeId(targetId, "targetId");
+    const players = await verifyIsHost(roomId, request.auth);
+
+    const targetPlayer = Object.hasOwn(players, targetId) ? players[targetId] : null;
+    if (!targetPlayer) {
+        throw new HttpsError("not-found", "Target player not found.");
+    }
+
+    const updates = {
+        [`rooms/${roomId}/players/${targetId}/selected`]: null,
+        [`rooms/${roomId}/players/${targetId}/hasLockedCommander`]: null,
+        [`rooms/${roomId}/players/${targetId}/blindLocked`]: null,
+        [`rooms/${roomId}/players/${targetId}/image`]: null,
+        [`rooms/${roomId}/players/${targetId}/display_rank`]: null,
+        [`rooms/${roomId}/players/${targetId}/scryfall_uri`]: null,
+        [`rooms/${roomId}/players/${targetId}/color_identity`]: null,
+        [`rooms/${roomId}/players/${targetId}/companion`]: null,
+        [`rooms/${roomId}/players/${targetId}/deck`]: null,
+        [`rooms/${roomId}/players/${targetId}/deckPrice`]: null,
+        [`rooms/${roomId}/players/${targetId}/lockedDeckPrice`]: null,
+        [`rooms/${roomId}/players/${targetId}/deckSize`]: null,
+        [`rooms/${roomId}/players/${targetId}/deckSalt`]: null,
+        [`rooms/${roomId}/players/${targetId}/deckBracket`]: null,
+        [`rooms/${roomId}/players/${targetId}/wotcBracket`]: null,
+        [`rooms/${roomId}/players/${targetId}/legalityViolations`]: null,
+        [`rooms/${roomId}/players/${targetId}/isLegal`]: null,
+        [`rooms/${roomId}/players/${targetId}/generated`]: null,
+        [`rooms/${roomId}/players/${targetId}/rerollCount`]: 0,
+        [`rooms/${roomId}/players/${targetId}/sealedPool`]: null
+    };
+    const targetUid = targetPlayer.uid || targetId;
+    if (SAFE_ID_RE.test(targetUid) && !RESERVED_PROTO_KEYS.has(targetUid)) {
+        updates[`room_secret_picks/${roomId}/${targetUid}`] = null;
+    }
+
+    await admin.database().ref().update(updates);
+    return { success: true };
+});
+
+exports.hostResetLobby = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    const { roomId } = request.data || {};
+    if (!roomId) throw new HttpsError("invalid-argument", "Missing parameters.");
+    const players = await verifyIsHost(roomId, request.auth);
+
+    const updates = {};
     Object.keys(players).forEach(id => {
-        updates[`players/${id}/generated`] = null;
-        updates[`players/${id}/selected`] = null;
-        updates[`players/${id}/deck`] = null;
-        updates[`players/${id}/deckPrice`] = null;
-        updates[`players/${id}/lockedDeckPrice`] = null;
-        updates[`players/${id}/deckSize`] = null;
-        updates[`players/${id}/deckSalt`] = null;
-        updates[`players/${id}/isLegal`] = null;
-        updates[`players/${id}/rerollCount`] = 0;
-        updates[`players/${id}/image`] = null;
-        updates[`players/${id}/sealedPool`] = null;
+        updates[`rooms/${roomId}/players/${id}/generated`] = null;
+        updates[`rooms/${roomId}/players/${id}/selected`] = null;
+        updates[`rooms/${roomId}/players/${id}/hasLockedCommander`] = null;
+        updates[`rooms/${roomId}/players/${id}/blindLocked`] = null;
+        updates[`rooms/${roomId}/players/${id}/deck`] = null;
+        updates[`rooms/${roomId}/players/${id}/deckPrice`] = null;
+        updates[`rooms/${roomId}/players/${id}/lockedDeckPrice`] = null;
+        updates[`rooms/${roomId}/players/${id}/deckSize`] = null;
+        updates[`rooms/${roomId}/players/${id}/deckSalt`] = null;
+        updates[`rooms/${roomId}/players/${id}/deckBracket`] = null;
+        updates[`rooms/${roomId}/players/${id}/wotcBracket`] = null;
+        updates[`rooms/${roomId}/players/${id}/legalityViolations`] = null;
+        updates[`rooms/${roomId}/players/${id}/isLegal`] = null;
+        updates[`rooms/${roomId}/players/${id}/rerollCount`] = 0;
+        updates[`rooms/${roomId}/players/${id}/image`] = null;
+        updates[`rooms/${roomId}/players/${id}/sealedPool`] = null;
     });
-    updates['settings/status'] = 'waiting';
-    updates['activeDraft'] = null;
-    updates['meetup'] = null;
+    updates[`rooms/${roomId}/settings/status`] = "waiting";
+    updates[`rooms/${roomId}/settings/revealed`] = false;
+    updates[`rooms/${roomId}/activeDraft`] = null;
+    updates[`rooms/${roomId}/meetup`] = null;
+    updates[`room_secret_picks/${roomId}`] = null;
 
-    await admin.database().ref(`rooms/${roomId}`).update(updates);
+    await admin.database().ref().update(updates);
     return { success: true };
 });
 
-exports.hostDeclareWinner = onCall(async (request) => {
-    const { roomId, winnerId } = request.data;
-    if (!roomId || !winnerId) throw new HttpsError('invalid-argument', 'Missing parameters.');
+exports.hostDeclareWinner = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    const { roomId, winnerId } = request.data || {};
+    if (!roomId || !winnerId) throw new HttpsError("invalid-argument", "Missing parameters.");
+    assertValidSafeId(winnerId, "winnerId");
     const players = await verifyIsHost(roomId, request.auth);
 
-    const winner = players[winnerId];
-    if (!winner) throw new HttpsError('not-found', 'Winner not found.');
+    const winner = Object.hasOwn(players, winnerId) ? players[winnerId] : null;
+    if (!winner) throw new HttpsError("not-found", "Winner not found.");
+
+    const db = admin.database();
+    const secretPicksSnap = await db.ref(`room_secret_picks/${roomId}`).once("value");
+    const secretPicks = secretPicksSnap.val() || {};
+
+    const winnerSecretKey = winner.uid || winnerId;
+    const winnerSecret = Object.hasOwn(secretPicks, winnerSecretKey) ? secretPicks[winnerSecretKey] : null;
+    const winnerCommander = winner.selected || winnerSecret?.selected || "Unknown";
+    const winnerDeck = winner.deck || winnerSecret?.deck || null;
+    const winnerName = winner.name || "Unknown";
 
     const historyId = Date.now().toString();
     const historyRecord = {
         date: Date.now(),
-        winnerId: winnerId,
-        winnerName: winner.name,
-        commander: winner.selected || "Unknown",
-        deck: winner.deck || null,
+        winnerId,
+        winnerName,
+        commander: winnerCommander,
+        deck: winnerDeck,
         participants: {}
     };
 
     Object.entries(players).forEach(([id, p]) => {
-        if (p.selected) {
+        if (!p || typeof p !== "object" || !SAFE_ID_RE.test(id) || RESERVED_PROTO_KEYS.has(id)) return;
+        const pSecretKey = p.uid || id;
+        const pSecret = Object.hasOwn(secretPicks, pSecretKey) ? secretPicks[pSecretKey] : null;
+        const pCommander = p.selected || pSecret?.selected;
+        if (pCommander) {
             historyRecord.participants[id] = {
-                name: p.name,
-                commander: p.selected,
-                price: p.lockedDeckPrice !== undefined ? p.lockedDeckPrice : (p.deckPrice || 0),
-                salt: p.deckSalt || 0
+                name: p.name || "Unknown",
+                commander: pCommander,
+                price: p.lockedDeckPrice !== undefined ? p.lockedDeckPrice : (p.deckPrice || pSecret?.deckPrice || 0),
+                salt: p.deckSalt || pSecret?.deckSalt || 0
             };
         }
     });
 
     const winnerUid = winner.uid;
-    if (winnerUid) {
-        const db = admin.database();
-        const winnerName = winner.name || "Unknown";
-        const winnerAvatar = winner.avatar || null;
-        const commanderName = winner.selected || "Unknown";
-
-        // 1. Update user-specific stats
+    if (winnerUid && SAFE_ID_RE.test(winnerUid) && !RESERVED_PROTO_KEYS.has(winnerUid)) {
         const userStatsRef = db.ref(`users/${winnerUid}/stats`);
-        await userStatsRef.child('wins').transaction(current => (current || 0) + 1);
+        await userStatsRef.child("wins").transaction(current => (current || 0) + 1);
 
-        const winRecord = { commander: commanderName, date: Date.now(), room: roomId };
-        await userStatsRef.child('win_history').push(winRecord);
-
-
+        const winRecord = { commander: winnerCommander, date: Date.now(), room: roomId };
+        await userStatsRef.child("win_history").push(winRecord);
     }
 
-    let updates = {};
-    updates[`history/${historyId}`] = historyRecord;
-    updates['settings/status'] = 'waiting';
-    updates['meetup'] = null;
-    updates['activeDraft'] = null;
+    const updates = {};
+    updates[`rooms/${roomId}/history/${historyId}`] = historyRecord;
+    updates[`rooms/${roomId}/settings/status`] = "waiting";
+    updates[`rooms/${roomId}/settings/revealed`] = false;
+    updates[`rooms/${roomId}/meetup`] = null;
+    updates[`rooms/${roomId}/activeDraft`] = null;
+    updates[`room_secret_picks/${roomId}`] = null;
 
-    // Also persist lightweight indexed Hall of Fame record so clients don't have to download all rooms
     try {
-        await admin.database().ref(`hall_of_fame/records/${roomId}_${historyId}`).set({
+        await db.ref(`hall_of_fame/records/${roomId}_${historyId}`).set({
             ...historyRecord,
             roomCode: roomId
         });
@@ -1077,36 +1421,655 @@ exports.hostDeclareWinner = onCall(async (request) => {
     }
 
     Object.keys(players).forEach(id => {
-        updates[`players/${id}/generated`] = null;
-        updates[`players/${id}/selected`] = null;
-        updates[`players/${id}/deck`] = null;
-        updates[`players/${id}/deckPrice`] = null;
-        updates[`players/${id}/lockedDeckPrice`] = null;
-        updates[`players/${id}/deckSize`] = null;
-        updates[`players/${id}/deckSalt`] = null;
-        updates[`players/${id}/isLegal`] = null;
-        updates[`players/${id}/rerollCount`] = 0;
-        updates[`players/${id}/image`] = null;
-        updates[`players/${id}/sealedPool`] = null;
+        updates[`rooms/${roomId}/players/${id}/generated`] = null;
+        updates[`rooms/${roomId}/players/${id}/selected`] = null;
+        updates[`rooms/${roomId}/players/${id}/hasLockedCommander`] = null;
+        updates[`rooms/${roomId}/players/${id}/blindLocked`] = null;
+        updates[`rooms/${roomId}/players/${id}/deck`] = null;
+        updates[`rooms/${roomId}/players/${id}/deckPrice`] = null;
+        updates[`rooms/${roomId}/players/${id}/lockedDeckPrice`] = null;
+        updates[`rooms/${roomId}/players/${id}/deckSize`] = null;
+        updates[`rooms/${roomId}/players/${id}/deckSalt`] = null;
+        updates[`rooms/${roomId}/players/${id}/deckBracket`] = null;
+        updates[`rooms/${roomId}/players/${id}/wotcBracket`] = null;
+        updates[`rooms/${roomId}/players/${id}/legalityViolations`] = null;
+        updates[`rooms/${roomId}/players/${id}/isLegal`] = null;
+        updates[`rooms/${roomId}/players/${id}/rerollCount`] = 0;
+        updates[`rooms/${roomId}/players/${id}/image`] = null;
+        updates[`rooms/${roomId}/players/${id}/sealedPool`] = null;
     });
 
-    await admin.database().ref(`rooms/${roomId}`).update(updates);
-    return { success: true, winnerName: winner.name };
+    await db.ref().update(updates);
+    return { success: true, winnerName };
+});
+
+function generateRoomCode(len = 4) {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const bytes = crypto.randomBytes(len);
+    let out = "";
+    for (let i = 0; i < len; i++) {
+        out += chars.charAt(bytes[i] % chars.length);
+    }
+    return out;
+}
+
+function sanitizePlayerProfile(rawPlayer) {
+    if (!isPlainObject(rawPlayer)) {
+        throw new HttpsError("invalid-argument", "Player profile object is required.");
+    }
+    if (typeof rawPlayer.name !== "string") {
+        throw new HttpsError("invalid-argument", "Player name is required.");
+    }
+    const cleanName = rawPlayer.name.replace(/[\x00-\x1F\x7F]/g, "").trim();
+    if (!cleanName || cleanName.length > 32) {
+        throw new HttpsError("invalid-argument", "Player name must be between 1 and 32 characters.");
+    }
+    const cleanAvatar = typeof rawPlayer.avatar === "string"
+        ? normalizeSafeHttpsUrl(rawPlayer.avatar)
+        : null;
+    return { name: cleanName, avatar: cleanAvatar };
+}
+
+exports.createRoom = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    if (!request.auth || !request.auth.uid) {
+        throw new HttpsError("unauthenticated", "Not authenticated.");
+    }
+    const uid = request.auth.uid;
+    assertValidSafeId(uid, "uid");
+
+    const { roomId: rawRoomId, settings: rawSettings, player: rawPlayer } = request.data || {};
+    const { name, avatar } = sanitizePlayerProfile(rawPlayer);
+    const cleanSettings = rawSettings
+        ? sanitizeDraftSettings(rawSettings, Date.now(), { allowIndependent: true, initialStatus: "waiting" })
+        : sanitizeDraftSettings({}, Date.now(), { allowIndependent: true, initialStatus: "waiting" });
+
+    const db = admin.database();
+    let roomId = null;
+
+    if (rawRoomId !== undefined && rawRoomId !== null && rawRoomId !== "") {
+        assertValidRoomId(rawRoomId);
+        roomId = rawRoomId;
+        const existing = await db.ref(`rooms/${roomId}`).once("value");
+        if (existing.exists()) {
+            throw new HttpsError("already-exists", "A playgroup with that code already exists.");
+        }
+    } else {
+        for (let attempt = 0; attempt < 5; attempt++) {
+            const candidate = generateRoomCode(4);
+            const existing = await db.ref(`rooms/${candidate}`).once("value");
+            if (!existing.exists()) {
+                roomId = candidate;
+                break;
+            }
+        }
+        if (!roomId) {
+            throw new HttpsError("aborted", "Could not allocate unique room code. Please try again.");
+        }
+    }
+
+    const roomPayload = {
+        hostUid: uid,
+        memberUids: { [uid]: true },
+        settings: cleanSettings,
+        players: {
+            [uid]: {
+                uid,
+                name,
+                avatar,
+                isHost: true,
+                online: true,
+                joinedAt: Date.now()
+            }
+        }
+    };
+
+    const tx = await db.ref(`rooms/${roomId}`).transaction(cur => (cur === null ? roomPayload : undefined));
+    if (!tx || !tx.committed) {
+        throw new HttpsError("already-exists", "A playgroup with that code already exists.");
+    }
+
+    await db.ref(`users/${uid}/joinedRooms/${roomId}`).set(true);
+    return { success: true, roomId, playerId: uid };
+});
+
+exports.joinRoom = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    if (!request.auth || !request.auth.uid) {
+        throw new HttpsError("unauthenticated", "Not authenticated.");
+    }
+    const uid = request.auth.uid;
+    assertValidSafeId(uid, "uid");
+
+    const { roomId, player: rawPlayer } = request.data || {};
+    assertValidRoomId(roomId);
+    const { name, avatar } = sanitizePlayerProfile(rawPlayer);
+
+    const db = admin.database();
+    let abortReason = null;
+    let resultPlayerId = uid;
+    let resultIsHost = false;
+    let resultStatus = "waiting";
+
+    const tx = await db.ref(`rooms/${roomId}`).transaction((room) => {
+        abortReason = null;
+        if (!room || !room.settings) {
+            abortReason = { code: "not-found", message: "Playgroup not found." };
+            return undefined;
+        }
+
+        const players = room.players || {};
+        const existingEntry = Object.hasOwn(players, uid)
+            ? [uid, players[uid]]
+            : Object.entries(players).find(([, p]) => p && p.uid === uid);
+
+        const isHost = room.hostUid === uid;
+        resultIsHost = isHost;
+        resultStatus = room.settings.status || "waiting";
+
+        if (!room.memberUids || typeof room.memberUids !== "object") {
+            room.memberUids = {};
+        }
+        room.memberUids[uid] = true;
+
+        if (existingEntry) {
+            const playerId = existingEntry[0];
+            resultPlayerId = playerId;
+            const existingPlayer = existingEntry[1] && typeof existingEntry[1] === "object"
+                ? existingEntry[1]
+                : {};
+            room.players[playerId] = {
+                ...existingPlayer,
+                uid,
+                name,
+                avatar,
+                online: true,
+                isHost
+            };
+        } else {
+            if (room.settings.status === "rolling" && room.settings.draftFormat !== "independent") {
+                abortReason = { code: "failed-precondition", message: "An interactive draft is currently in progress." };
+                return undefined;
+            }
+            if (Object.keys(players).length >= 6) {
+                abortReason = { code: "resource-exhausted", message: "Playgroup is full (max 6 players)." };
+                return undefined;
+            }
+            resultPlayerId = uid;
+            if (!room.players || typeof room.players !== "object") {
+                room.players = {};
+            }
+            room.players[uid] = {
+                uid,
+                name,
+                avatar,
+                isHost,
+                online: true,
+                joinedAt: Date.now()
+            };
+        }
+
+        return room;
+    });
+
+    if (!tx || !tx.committed) {
+        if (abortReason) {
+            throw new HttpsError(abortReason.code, abortReason.message);
+        }
+        throw new HttpsError("aborted", "Could not join playgroup. Please try again.");
+    }
+
+    await db.ref(`users/${uid}/joinedRooms/${roomId}`).set(true);
+    return {
+        success: true,
+        roomId,
+        playerId: resultPlayerId,
+        isHost: resultIsHost,
+        status: resultStatus
+    };
+});
+
+exports.getMyRooms = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    if (!request.auth || !request.auth.uid) {
+        throw new HttpsError("unauthenticated", "Not authenticated.");
+    }
+    const uid = request.auth.uid;
+    assertValidSafeId(uid, "uid");
+
+    const db = admin.database();
+    const joinedSnap = await db.ref(`users/${uid}/joinedRooms`).once("value");
+    const joinedMap = joinedSnap.val() || {};
+    const codes = Object.keys(joinedMap).filter(code => ROOM_ID_RE.test(code)).slice(0, 50);
+
+    const roomSnaps = await Promise.all(codes.map(async code => {
+        const [hostSnap, memberSnap, settingsSnap, playersSnap] = await Promise.all([
+            db.ref(`rooms/${code}/hostUid`).once("value"),
+            db.ref(`rooms/${code}/memberUids/${uid}`).once("value"),
+            db.ref(`rooms/${code}/settings`).once("value"),
+            db.ref(`rooms/${code}/players`).once("value")
+        ]);
+        return {
+            code,
+            hostUid: hostSnap.val(),
+            isMemberFlag: memberSnap.val() === true,
+            settings: settingsSnap.val(),
+            players: playersSnap.val() || {}
+        };
+    }));
+
+    const rooms = [];
+    const staleUpdates = {};
+
+    for (const item of roomSnaps) {
+        const playerList = Object.values(item.players || {});
+        const myEntry = Object.entries(item.players || {}).find(([k, p]) => k === uid || p?.uid === uid);
+        const isMember = item.hostUid === uid || item.isMemberFlag || Boolean(myEntry);
+
+        if (!item.settings || !isMember) {
+            staleUpdates[`users/${uid}/joinedRooms/${item.code}`] = null;
+            continue;
+        }
+
+        const hostPlayer = playerList.find(p => p && (p.uid === item.hostUid || p.isHost));
+        rooms.push({
+            code: item.code,
+            createdAt: item.settings.createdAt || 0,
+            status: item.settings.status || "waiting",
+            draftFormat: item.settings.draftFormat || "independent",
+            draftMode: item.settings.draftMode || "commander_draft",
+            playerCount: playerList.length,
+            hostName: hostPlayer?.name || "Host",
+            isHost: item.hostUid === uid,
+            myPlayerId: myEntry ? myEntry[0] : uid
+        });
+    }
+
+    if (Object.keys(staleUpdates).length > 0) {
+        db.ref().update(staleUpdates).catch(() => {});
+    }
+
+    rooms.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return { rooms };
+});
+
+exports.hostSetWebhook = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    const { roomId, url } = request.data || {};
+    await verifyIsHost(roomId, request.auth);
+
+    const db = admin.database();
+    if (url === null || url === undefined || (typeof url === "string" && url.trim() === "")) {
+        await db.ref(`webhooks/${roomId}`).remove();
+        return { success: true };
+    }
+
+    if (typeof url !== "string") {
+        throw new HttpsError("invalid-argument", "Invalid Discord webhook URL.");
+    }
+    const trimmed = url.trim();
+    if (trimmed.length >= 200 || !DISCORD_WEBHOOK_RE.test(trimmed)) {
+        throw new HttpsError("invalid-argument", "Invalid Discord webhook URL format.");
+    }
+
+    await db.ref(`webhooks/${roomId}/url`).set(trimmed);
+    return { success: true };
+});
+
+exports.hostGetWebhook = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    const { roomId } = request.data || {};
+    await verifyIsHost(roomId, request.auth);
+
+    const snap = await admin.database().ref(`webhooks/${roomId}/url`).once("value");
+    return { url: snap.val() || null };
+});
+
+exports.hostRefreshRoomPrices = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    const { roomId, priceUpdates } = request.data || {};
+    const players = await verifyIsHost(roomId, request.auth);
+
+    if (!isPlainObject(priceUpdates)) {
+        throw new HttpsError("invalid-argument", "Invalid priceUpdates payload.");
+    }
+    const keys = Object.keys(priceUpdates);
+    if (keys.length === 0 || keys.length > 6) {
+        throw new HttpsError("invalid-argument", "priceUpdates must contain 1..6 player entries.");
+    }
+
+    const dbUpdates = {};
+    let updatedCount = 0;
+
+    for (const pId of keys) {
+        assertValidSafeId(pId, "playerId");
+        const upd = priceUpdates[pId];
+        if (!Object.hasOwn(players, pId) || !players[pId]) {
+            throw new HttpsError("not-found", `Player '${pId}' not found in room.`);
+        }
+        if (!isPlainObject(upd)) {
+            throw new HttpsError("invalid-argument", `Invalid update payload for player '${pId}'.`);
+        }
+
+        if (upd.deckPrice !== undefined) {
+            const val = parseStrictNumber(upd.deckPrice);
+            if (val === null || val < 0 || val > 1000000) {
+                throw new HttpsError("invalid-argument", "Invalid deckPrice.");
+            }
+            dbUpdates[`rooms/${roomId}/players/${pId}/deckPrice`] = val;
+        }
+        if (upd.lockedDeckPrice !== undefined) {
+            if (upd.lockedDeckPrice === null) {
+                dbUpdates[`rooms/${roomId}/players/${pId}/lockedDeckPrice`] = null;
+            } else {
+                const val = parseStrictNumber(upd.lockedDeckPrice);
+                if (val === null || val < 0 || val > 1000000) {
+                    throw new HttpsError("invalid-argument", "Invalid lockedDeckPrice.");
+                }
+                if (players[pId].lockedDeckPrice === undefined) {
+                    dbUpdates[`rooms/${roomId}/players/${pId}/lockedDeckPrice`] = val;
+                }
+            }
+        }
+        if (upd.deckBracket !== undefined) {
+            if (upd.deckBracket === null) {
+                dbUpdates[`rooms/${roomId}/players/${pId}/deckBracket`] = null;
+            } else {
+                const val = parseStrictNumber(upd.deckBracket);
+                if (val === null || !Number.isInteger(val) || val < 0 || val > 5) {
+                    throw new HttpsError("invalid-argument", "Invalid deckBracket.");
+                }
+                dbUpdates[`rooms/${roomId}/players/${pId}/deckBracket`] = val;
+            }
+        }
+        if (upd.wotcBracket !== undefined) {
+            if (upd.wotcBracket === null) {
+                dbUpdates[`rooms/${roomId}/players/${pId}/wotcBracket`] = null;
+            } else {
+                const val = parseStrictNumber(upd.wotcBracket);
+                if (val === null || !Number.isInteger(val) || val < 0 || val > 5) {
+                    throw new HttpsError("invalid-argument", "Invalid wotcBracket.");
+                }
+                dbUpdates[`rooms/${roomId}/players/${pId}/wotcBracket`] = val;
+            }
+        }
+        if (upd.isLegal !== undefined) {
+            if (typeof upd.isLegal !== "boolean") {
+                throw new HttpsError("invalid-argument", "Invalid isLegal.");
+            }
+            dbUpdates[`rooms/${roomId}/players/${pId}/isLegal`] = upd.isLegal;
+        }
+        if (upd.deckSize !== undefined) {
+            const val = parseStrictNumber(upd.deckSize);
+            if (val === null || !Number.isInteger(val) || val < 0 || val > 500) {
+                throw new HttpsError("invalid-argument", "Invalid deckSize.");
+            }
+            dbUpdates[`rooms/${roomId}/players/${pId}/deckSize`] = val;
+        }
+        if (upd.deckSalt !== undefined) {
+            const val = parseStrictNumber(upd.deckSalt);
+            if (val === null || val < 0 || val > 1000) {
+                throw new HttpsError("invalid-argument", "Invalid deckSalt.");
+            }
+            dbUpdates[`rooms/${roomId}/players/${pId}/deckSalt`] = val;
+        }
+        if (upd.legalityViolations !== undefined) {
+            if (upd.legalityViolations === null) {
+                dbUpdates[`rooms/${roomId}/players/${pId}/legalityViolations`] = null;
+            } else if (Array.isArray(upd.legalityViolations) && upd.legalityViolations.length <= 50) {
+                dbUpdates[`rooms/${roomId}/players/${pId}/legalityViolations`] = upd.legalityViolations.map(v => {
+                    if (typeof v !== "string") throw new HttpsError("invalid-argument", "Invalid legalityViolation entry.");
+                    return v.slice(0, 200);
+                });
+            } else {
+                throw new HttpsError("invalid-argument", "Invalid legalityViolations.");
+            }
+        }
+        if (upd.image !== undefined) {
+            if (upd.image === null || upd.image === "") {
+                dbUpdates[`rooms/${roomId}/players/${pId}/image`] = null;
+            } else {
+                const normalizedImg = normalizeSafeHttpsUrl(upd.image);
+                if (!normalizedImg) {
+                    throw new HttpsError("invalid-argument", "Invalid image URL.");
+                }
+                dbUpdates[`rooms/${roomId}/players/${pId}/image`] = normalizedImg;
+            }
+        }
+        updatedCount++;
+    }
+
+    if (Object.keys(dbUpdates).length > 0) {
+        await admin.database().ref().update(dbUpdates);
+    }
+    return { success: true, updatedCount };
+});
+
+const VALID_COLOR_CODES = new Set(["W", "U", "B", "R", "G", "C"]);
+
+function sanitizeBlindPickData(pickData) {
+    if (!isPlainObject(pickData)) {
+        throw new HttpsError("invalid-argument", "pickData object is required.");
+    }
+    if (typeof pickData.selected !== "string" || !pickData.selected.trim() || pickData.selected.trim().length > 160) {
+        throw new HttpsError("invalid-argument", "Valid 'selected' commander name is required.");
+    }
+
+    const clean = {
+        selected: pickData.selected.replace(/[\x00-\x1F\x7F]/g, "").trim(),
+        updatedAt: Date.now()
+    };
+
+    if (pickData.image !== undefined && pickData.image !== null && pickData.image !== "") {
+        const normalizedImg = normalizeSafeHttpsUrl(pickData.image);
+        if (!normalizedImg) {
+            throw new HttpsError("invalid-argument", "Invalid pick image URL.");
+        }
+        clean.image = normalizedImg;
+    }
+    if (pickData.scryfall_uri !== undefined && pickData.scryfall_uri !== null && pickData.scryfall_uri !== "") {
+        const normalizedScry = normalizeSafeHttpsUrl(pickData.scryfall_uri);
+        if (!normalizedScry) {
+            throw new HttpsError("invalid-argument", "Invalid scryfall_uri.");
+        }
+        clean.scryfall_uri = normalizedScry;
+    }
+    if (pickData.display_rank !== undefined && pickData.display_rank !== null) {
+        const rank = parseStrictNumber(pickData.display_rank);
+        if (rank === null) throw new HttpsError("invalid-argument", "Invalid display_rank.");
+        clean.display_rank = rank;
+    }
+    if (Array.isArray(pickData.color_identity)) {
+        clean.color_identity = pickData.color_identity.slice(0, 5)
+            .map(c => String(c || "").toUpperCase())
+            .filter(c => VALID_COLOR_CODES.has(c));
+    }
+    if (typeof pickData.card_set === "string") clean.card_set = pickData.card_set.slice(0, 16);
+    if (typeof pickData.collector_number === "string") clean.collector_number = pickData.collector_number.slice(0, 24);
+    if (typeof pickData.scryfall_id === "string") clean.scryfall_id = pickData.scryfall_id.slice(0, 64);
+
+    if (isPlainObject(pickData.companion) && typeof pickData.companion.name === "string" && pickData.companion.name.trim()) {
+        clean.companion = {
+            name: pickData.companion.name.replace(/[\x00-\x1F\x7F]/g, "").trim().slice(0, 120),
+            image: typeof pickData.companion.image === "string" ? normalizeSafeHttpsUrl(pickData.companion.image) : null,
+            color_identity: Array.isArray(pickData.companion.color_identity)
+                ? pickData.companion.color_identity.slice(0, 5).map(c => String(c || "").toUpperCase()).filter(c => VALID_COLOR_CODES.has(c))
+                : []
+        };
+    }
+
+    if (pickData.deck !== undefined && pickData.deck !== null && pickData.deck !== "") {
+        const normalizedDeck = normalizeSafeHttpsUrl(pickData.deck);
+        if (!normalizedDeck) {
+            throw new HttpsError("invalid-argument", "Invalid deck URL.");
+        }
+        clean.deck = normalizedDeck;
+    }
+    if (pickData.deckPrice !== undefined && pickData.deckPrice !== null) {
+        const val = parseStrictNumber(pickData.deckPrice);
+        if (val === null || val < 0 || val > 1000000) {
+            throw new HttpsError("invalid-argument", "Invalid deckPrice.");
+        }
+        clean.deckPrice = val;
+    }
+    if (pickData.lockedDeckPrice !== undefined && pickData.lockedDeckPrice !== null) {
+        const val = parseStrictNumber(pickData.lockedDeckPrice);
+        if (val === null || val < 0 || val > 1000000) {
+            throw new HttpsError("invalid-argument", "Invalid lockedDeckPrice.");
+        }
+        clean.lockedDeckPrice = val;
+    }
+    if (typeof pickData.isLegal === "boolean") clean.isLegal = pickData.isLegal;
+    if (pickData.deckSize !== undefined && pickData.deckSize !== null) {
+        const val = parseStrictNumber(pickData.deckSize);
+        if (val === null || !Number.isInteger(val) || val < 0 || val > 500) {
+            throw new HttpsError("invalid-argument", "Invalid deckSize.");
+        }
+        clean.deckSize = val;
+    }
+    if (pickData.deckSalt !== undefined && pickData.deckSalt !== null) {
+        const val = parseStrictNumber(pickData.deckSalt);
+        if (val === null || val < 0 || val > 1000) {
+            throw new HttpsError("invalid-argument", "Invalid deckSalt.");
+        }
+        clean.deckSalt = val;
+    }
+    if (pickData.deckBracket !== undefined && pickData.deckBracket !== null) {
+        const val = parseStrictNumber(pickData.deckBracket);
+        if (val === null || !Number.isInteger(val) || val < 0 || val > 5) {
+            throw new HttpsError("invalid-argument", "Invalid deckBracket.");
+        }
+        clean.deckBracket = val;
+    }
+    if (pickData.wotcBracket !== undefined && pickData.wotcBracket !== null) {
+        const val = parseStrictNumber(pickData.wotcBracket);
+        if (val === null || !Number.isInteger(val) || val < 0 || val > 5) {
+            throw new HttpsError("invalid-argument", "Invalid wotcBracket.");
+        }
+        clean.wotcBracket = val;
+    }
+    if (Array.isArray(pickData.legalityViolations)) {
+        clean.legalityViolations = pickData.legalityViolations.slice(0, 50).map(v => String(v || "").slice(0, 200));
+    }
+
+    return clean;
+}
+
+async function performBlindReveal(roomId, playersMap = null) {
+    const db = admin.database();
+    const [playersSnap, picksSnap] = await Promise.all([
+        playersMap ? Promise.resolve({ val: () => playersMap }) : db.ref(`rooms/${roomId}/players`).once("value"),
+        db.ref(`room_secret_picks/${roomId}`).once("value")
+    ]);
+    const players = playersSnap.val() || {};
+    const secretPicks = picksSnap.val() || {};
+    const updates = {
+        [`rooms/${roomId}/settings/revealed`]: true,
+        [`room_secret_picks/${roomId}`]: null
+    };
+
+    let revealedCount = 0;
+    for (const [pKey, pData] of Object.entries(players)) {
+        const uid = pData?.uid || pKey;
+        const pick = Object.hasOwn(secretPicks, uid) ? secretPicks[uid] : null;
+        if (!pick) continue;
+
+        const copyFields = [
+            "selected", "image", "display_rank", "scryfall_uri", "color_identity",
+            "card_set", "collector_number", "scryfall_id", "companion",
+            "deck", "deckPrice", "lockedDeckPrice", "isLegal", "deckSize",
+            "deckSalt", "deckBracket", "wotcBracket", "legalityViolations"
+        ];
+        for (const field of copyFields) {
+            if (pick[field] !== undefined) {
+                updates[`rooms/${roomId}/players/${pKey}/${field}`] = pick[field];
+            }
+        }
+        updates[`rooms/${roomId}/players/${pKey}/blindLocked`] = true;
+        updates[`rooms/${roomId}/players/${pKey}/hasLockedCommander`] = true;
+        revealedCount++;
+    }
+
+    await db.ref().update(updates);
+    return revealedCount;
+}
+
+exports.submitBlindPick = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    if (!request.auth || !request.auth.uid) {
+        throw new HttpsError("unauthenticated", "Not authenticated.");
+    }
+    const uid = request.auth.uid;
+    assertValidSafeId(uid, "uid");
+
+    const { roomId, pickData } = request.data || {};
+    assertValidRoomId(roomId);
+
+    const db = admin.database();
+    const roomSnap = await db.ref(`rooms/${roomId}`).once("value");
+    if (!roomSnap.exists()) {
+        throw new HttpsError("not-found", "Playgroup not found.");
+    }
+    const room = roomSnap.val();
+    const players = room.players || {};
+    const playerEntry = Object.hasOwn(players, uid)
+        ? [uid, players[uid]]
+        : Object.entries(players).find(([, p]) => p && p.uid === uid);
+
+    const isMember = room.hostUid === uid || (room.memberUids && Object.hasOwn(room.memberUids, uid) && room.memberUids[uid] === true) || Boolean(playerEntry);
+    if (!isMember || !playerEntry) {
+        throw new HttpsError("permission-denied", "Only room members can submit a blind pick.");
+    }
+    if (room.settings?.blindDraft !== true) {
+        throw new HttpsError("failed-precondition", "This room is not configured for a blind draft.");
+    }
+    if (room.settings?.revealed === true) {
+        throw new HttpsError("failed-precondition", "Blind draft picks have already been revealed.");
+    }
+
+    const cleanPick = sanitizeBlindPickData(pickData);
+    const playerKey = playerEntry[0];
+
+    await db.ref().update({
+        [`room_secret_picks/${roomId}/${uid}`]: cleanPick,
+        [`rooms/${roomId}/players/${playerKey}/blindLocked`]: true,
+        [`rooms/${roomId}/players/${playerKey}/hasLockedCommander`]: true,
+        [`rooms/${roomId}/players/${playerKey}/generated`]: null,
+        [`rooms/${roomId}/players/${playerKey}/rerollCount`]: 0
+    });
+
+    const picksSnap = await db.ref(`room_secret_picks/${roomId}`).once("value");
+    const secretPicks = picksSnap.val() || {};
+    const allLocked = Object.entries(players).every(([pKey, p]) => {
+        const pUid = p?.uid || pKey;
+        return Boolean((Object.hasOwn(secretPicks, pUid) && secretPicks[pUid]) || p?.selected);
+    });
+
+    if (allLocked) {
+        await performBlindReveal(roomId, players);
+    }
+
+    return { success: true, revealed: allLocked };
+});
+
+exports.revealBlindPicks = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    const { roomId } = request.data || {};
+    const players = await verifyIsHost(roomId, request.auth);
+    const revealedCount = await performBlindReveal(roomId, players);
+    return { success: true, revealedCount };
 });
 
 async function sendDiscordWebhook(roomId, content) {
-    const snap = await admin.database().ref(`webhooks/${roomId}/url`).once('value');
+    if (typeof roomId !== "string" || !ROOM_ID_RE.test(roomId)) return;
+    if (typeof content !== "string" || !content.trim()) return;
+
+    const snap = await admin.database().ref(`webhooks/${roomId}/url`).once("value");
     const url = snap.val();
-    if (!url || !url.startsWith("https://discord.com/api/webhooks/")) return;
+    if (typeof url !== "string" || url.length >= 200 || !DISCORD_WEBHOOK_RE.test(url)) return;
+
+    const safeContent = content.slice(0, 2000);
     try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 5000);
 
         await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-                content,
+                content: safeContent,
                 username: "Commander Archives",
                 allowed_mentions: { parse: [] }
             }),
@@ -1114,7 +2077,7 @@ async function sendDiscordWebhook(roomId, content) {
         });
         clearTimeout(timeout);
     } catch (e) {
-        console.error("Discord webhook error:", e);
+        console.error("Discord webhook error:", e.message);
     }
 }
 
@@ -1183,9 +2146,10 @@ async function sendRoomNotification(roomId, payload, excludeUid = null) {
     let targetTokens = [];
     let tokenToUidMap = {};
 
-    for (const playerId in players) {
-        const uid = players[playerId].uid;
-        if (uid && uid !== excludeUid) {
+    for (const [playerId, playerObj] of Object.entries(players)) {
+        if (!SAFE_ID_RE.test(playerId) || RESERVED_PROTO_KEYS.has(playerId)) continue;
+        const uid = playerObj?.uid;
+        if (uid && SAFE_ID_RE.test(uid) && !RESERVED_PROTO_KEYS.has(uid) && uid !== excludeUid) {
             const tokensSnap = await db.ref(`users/${uid}/fcmTokens`).once('value');
             if (tokensSnap.exists()) {
                 Object.keys(tokensSnap.val()).forEach(token => {
@@ -1239,41 +2203,67 @@ async function sendRoomNotification(roomId, payload, excludeUid = null) {
 }
 
 exports.notifyDraftStarted = onValueUpdated({ ref: "/rooms/{roomId}/settings/status", instance: "commander-challenge-default-rtdb", region: "europe-west1" }, async (event) => {
+    const roomId = event.params?.roomId;
+    if (!ROOM_ID_RE.test(roomId || "")) return;
     const before = event.data.before.val();
     const after = event.data.after.val();
-    if (before !== 'waiting' || after !== 'rolling') return;
+    if (before !== "waiting" || after !== "rolling") return;
 
-    await sendDiscordWebhook(event.params.roomId, `🎲 **A new Commander Draft has begun!**\nJoin the playgroup: https://edhchallenge.com/?room=${event.params.roomId}`);
+    await sendDiscordWebhook(roomId, `🎲 **A new Commander Draft has begun!**\nJoin the playgroup: https://edhchallenge.com/?room=${roomId}`);
 
-    return sendRoomNotification(event.params.roomId, {
+    return sendRoomNotification(roomId, {
         title: "Draft Started! 🎲",
         body: "The Host has started a new Commander Draft! Enter the Archives.",
-        url: `/?room=${event.params.roomId}`
+        url: `/?room=${roomId}`
     });
 });
 
-exports.pingPlayer = onCall(async (request) => {
-    const { roomId, targetId, pingerName } = request.data;
-    if (!roomId || !targetId) throw new HttpsError('invalid-argument', 'Missing parameters.');
+exports.pingPlayer = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    if (!request.auth || !request.auth.uid) {
+        throw new HttpsError("unauthenticated", "Not authenticated.");
+    }
+    const { roomId, targetId, pingerName } = request.data || {};
+    if (!roomId || !targetId) throw new HttpsError("invalid-argument", "Missing parameters.");
+    assertValidRoomId(roomId);
+    assertValidSafeId(targetId, "targetId");
+
+    const cleanPingerName = (typeof pingerName === "string" && pingerName.trim())
+        ? pingerName.replace(/[\x00-\x1F\x7F]/g, "").trim().slice(0, 32)
+        : "Someone";
 
     const db = admin.database();
+    const roomSnap = await db.ref(`rooms/${roomId}`).once("value");
+    if (!roomSnap.exists()) {
+        throw new HttpsError("not-found", "Room not found.");
+    }
+    const room = roomSnap.val() || {};
+    const players = room.players || {};
+    const callerUid = request.auth.uid;
+    const isCallerMember = room.hostUid === callerUid ||
+        (room.memberUids && Object.hasOwn(room.memberUids, callerUid) && room.memberUids[callerUid] === true) ||
+        (Object.hasOwn(players, callerUid) && Boolean(players[callerUid])) ||
+        Object.values(players).some(p => p && p.uid === callerUid);
 
-    // Enforce 1 ping per day per target per room
-    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD in UTC
-    const pingRef = db.ref(`rooms/${roomId}/pings/${targetId}/${today}`);
-
-    const pingSnap = await pingRef.once('value');
-    if (pingSnap.exists()) {
-        throw new HttpsError('resource-exhausted', 'This player has already been pinged today.');
+    if (!isCallerMember) {
+        throw new HttpsError("permission-denied", "Only members of the room can ping players.");
     }
 
-    const targetPlayerSnap = await db.ref(`rooms/${roomId}/players/${targetId}`).once('value');
-    if (!targetPlayerSnap.exists()) throw new HttpsError('not-found', 'Player not found.');
+    const targetPlayer = Object.hasOwn(players, targetId) ? players[targetId] : null;
+    if (!targetPlayer) throw new HttpsError("not-found", "Player not found.");
 
-    const targetPlayer = targetPlayerSnap.val();
+    // Atomic 1 ping per day per target per room
+    const today = new Date().toISOString().split("T")[0];
+    const pingRef = db.ref(`rooms/${roomId}/pings/${targetId}/${today}`);
+    const tx = await pingRef.transaction(current => {
+        if (current) return undefined;
+        return { timestamp: Date.now(), by: callerUid };
+    });
+    if (!tx || !tx.committed) {
+        throw new HttpsError("resource-exhausted", "This player has already been pinged today.");
+    }
 
     let actionNeeded = "take action in the draft";
-    if (!targetPlayer.selected) {
+    if (!targetPlayer.selected && !targetPlayer.blindLocked) {
         actionNeeded = "pick your commander";
     } else if (!targetPlayer.deck) {
         actionNeeded = "submit your deck link";
@@ -1282,26 +2272,26 @@ exports.pingPlayer = onCall(async (request) => {
     }
 
     const title = "Ping! 🔔";
-    const body = `${pingerName || 'Someone'} is waiting for you to ${actionNeeded}!`;
+    const body = `${cleanPingerName} is waiting for you to ${actionNeeded}!`;
 
-    await pingRef.set({ timestamp: Date.now(), by: request.auth ? request.auth.uid : 'guest' });
-
-    if (targetPlayer.uid) {
+    if (targetPlayer.uid && SAFE_ID_RE.test(targetPlayer.uid)) {
         await sendDirectNotification(targetPlayer.uid, {
             title, body, url: `/?room=${roomId}`
         });
     }
 
-    await sendDiscordWebhook(roomId, `🔔 **${targetPlayer.name}**, you have been pinged by **${pingerName || 'Someone'}**! Please ${actionNeeded}.\nhttps://edhchallenge.com/?room=${roomId}`);
+    const safeTargetMd = escapeDiscordMarkdown(targetPlayer.name || "Player", 32);
+    const safePingerMd = escapeDiscordMarkdown(cleanPingerName, 32);
+    await sendDiscordWebhook(roomId, `🔔 **${safeTargetMd}**, you have been pinged by **${safePingerMd}**! Please ${actionNeeded}.\nhttps://edhchallenge.com/?room=${roomId}`);
 
     return { success: true };
 });
 
-exports.adminTestPing = onCall(async (request) => {
+exports.adminTestPing = onCall({ cors: getAllowedOrigins() }, async (request) => {
     await verifyIsAdmin(request.auth);
 
-    const targetUid = request.data.targetUid;
-    if (!targetUid) throw new HttpsError('invalid-argument', 'Missing target UID.');
+    const targetUid = request.data?.targetUid;
+    assertValidSafeId(targetUid, "targetUid");
 
     try {
         const debugMsg = await sendDirectNotification(targetUid, {
@@ -1311,47 +2301,62 @@ exports.adminTestPing = onCall(async (request) => {
         }, true);
         return { success: true, debug: debugMsg };
     } catch (e) {
-        throw new HttpsError('internal', e.message);
+        console.error("[adminTestPing] Error sending test notification:", e);
+        throw new HttpsError("internal", "Failed to send test push notification.");
     }
 });
 
 exports.onRoomCreated = onValueCreated({ ref: "/rooms/{roomId}", instance: "commander-challenge-default-rtdb", region: "europe-west1" }, async (event) => {
     const data = event.data.val();
 
-    // If the room was created without settings, it's a ghost room (likely from a lingering onDisconnect).
-    // Delete it instantly and prevent the activeRooms stat from falsely incrementing.
     if (!data || !data.settings) {
         return admin.database().ref(`rooms/${event.params.roomId}`).remove();
     }
 
-    await admin.database().ref('stats').update({ activeRooms: admin.database.ServerValue.increment(1) });
+    await admin.database().ref("stats").update({ activeRooms: admin.database.ServerValue.increment(1) });
 });
 
 exports.onRoomDeleted = onValueDeleted({ ref: "/rooms/{roomId}", instance: "commander-challenge-default-rtdb", region: "europe-west1" }, async (event) => {
-    await admin.database().ref('stats').update({ activeRooms: admin.database.ServerValue.increment(-1) });
+    const roomId = event.params?.roomId;
+    const db = admin.database();
+    if (roomId && ROOM_ID_RE.test(roomId)) {
+        await db.ref(`room_secret_picks/${roomId}`).remove();
+    }
+    const deleted = event.data.val();
+    if (!deleted || !deleted.settings) return null;
+    await db.ref("stats").update({ activeRooms: admin.database.ServerValue.increment(-1) });
 });
 
 exports.onPlayerJoined = onValueCreated({ ref: "/rooms/{roomId}/players/{playerId}", instance: "commander-challenge-default-rtdb", region: "europe-west1" }, async (event) => {
-    await admin.database().ref('stats').update({ totalPlayers: admin.database.ServerValue.increment(1) });
+    await admin.database().ref("stats").update({ totalPlayers: admin.database.ServerValue.increment(1) });
 });
 
-exports.logCommandersRolled = onCall(async (request) => {
-    if (!request.auth) throw new HttpsError('unauthenticated', 'Not authenticated.');
-    const count = request.data.count;
-    if (!Number.isInteger(count) || count < 1 || count > 5) throw new HttpsError('invalid-argument', 'Invalid roll count.');
-    await admin.database().ref('stats').update({ commandersRolled: admin.database.ServerValue.increment(count) });
+exports.logCommandersRolled = onCall({ cors: getAllowedOrigins() }, async (request) => {
+    if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Not authenticated.");
+    const count = request.data?.count;
+    if (!Number.isInteger(count) || count < 1 || count > 10) {
+        throw new HttpsError("invalid-argument", "Invalid roll count.");
+    }
+    const rate = checkRateLimit(`roll:${request.auth.uid}`, 20, 60 * 1000);
+    if (!rate.allowed) {
+        throw new HttpsError("resource-exhausted", "Rate limit exceeded. Please wait before rolling again.");
+    }
+    await admin.database().ref("stats").update({ commandersRolled: admin.database.ServerValue.increment(count) });
     return { success: true };
 });
 
 exports.notifyPlayerProgress = onValueUpdated({ ref: "/rooms/{roomId}/players/{playerId}", instance: "commander-challenge-default-rtdb", region: "europe-west1" }, async (event) => {
+    const roomId = event.params?.roomId;
+    if (!ROOM_ID_RE.test(roomId || "")) return;
+
     const before = event.data.before.val() || {};
     const after = event.data.after.val() || {};
-    if (!after.name) return; // Player left/kicked
+    if (!after.name) return;
 
     let title = null;
     let body = null;
 
-    const roomSnap = await admin.database().ref(`rooms/${event.params.roomId}`).once('value');
+    const roomSnap = await admin.database().ref(`rooms/${roomId}`).once("value");
     const roomData = roomSnap.val();
     if (!roomData) return;
 
@@ -1360,19 +2365,23 @@ exports.notifyPlayerProgress = onValueUpdated({ ref: "/rooms/{roomId}/players/{p
     const allLocked = Object.values(players).every(p => p.selected);
     const hideInfo = isBlind && !allLocked;
 
-    if (!before.selected && after.selected) {
-        title = "Commander Locked In! 🔒";
-        body = hideInfo ? `${after.name} has locked in a mysterious Commander!` : `${after.name} has chosen ${after.selected}!`;
+    const safeNameMd = escapeDiscordMarkdown(String(after.name), 32);
 
-        const firstCmdr = after.selected.split(' // ')[0].trim();
-        const edhrecSlug = firstCmdr.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    if (!before.selected && after.selected) {
+        const selectedStr = String(after.selected);
+        const safeSelectedMd = escapeDiscordMarkdown(selectedStr, 120);
+        title = "Commander Locked In! 🔒";
+        body = hideInfo ? `${after.name} has locked in a mysterious Commander!` : `${after.name} has chosen ${selectedStr}!`;
+
+        const firstCmdr = selectedStr.split(" // ")[0].trim();
+        const edhrecSlug = firstCmdr.toLowerCase().replace(/[^a-z0-9]+/g, "-");
         const edhrecLink = `https://edhrec.com/commanders/${edhrecSlug}`;
-        const discordMsg = hideInfo ? `🔒 **${after.name}** has locked in a mysterious Commander!` : `🔒 **${after.name}** has chosen **${after.selected}**!\n${edhrecLink}`;
-        await sendDiscordWebhook(event.params.roomId, discordMsg);
+        const discordMsg = hideInfo ? `🔒 **${safeNameMd}** has locked in a mysterious Commander!` : `🔒 **${safeNameMd}** has chosen **${safeSelectedMd}**!\n${edhrecLink}`;
+        await sendDiscordWebhook(roomId, discordMsg);
 
         if (allLocked) {
-            const revealMsg = `🎉 **${isBlind ? 'All Commanders Revealed!' : 'All Commanders Locked In!'}** 🎉\n${isBlind ? 'The Blind Draft is complete! The board is now revealed.' : 'Everyone has chosen their commanders. Time to brew!'}\nhttps://edhchallenge.com/?room=${event.params.roomId}`;
-            await sendDiscordWebhook(event.params.roomId, revealMsg);
+            const revealMsg = `🎉 **${isBlind ? "All Commanders Revealed!" : "All Commanders Locked In!"}** 🎉\n${isBlind ? "The Blind Draft is complete! The board is now revealed." : "Everyone has chosen their commanders. Time to brew!"}\nhttps://edhchallenge.com/?room=${roomId}`;
+            await sendDiscordWebhook(roomId, revealMsg);
 
             title = isBlind ? "All Commanders Revealed! 🎭" : "Draft Phase Complete! 🎉";
             body = isBlind ? "The Blind Draft is over! Check the board to see the matchups." : "Everyone has locked in their commanders.";
@@ -1386,73 +2395,82 @@ exports.notifyPlayerProgress = onValueUpdated({ ref: "/rooms/{roomId}/players/{p
         const wasReady = before.deck && before.isLegal && (maxBudget === 0 || beforePrice <= maxBudget);
         const isReady = after.isLegal && (maxBudget === 0 || afterPrice <= maxBudget);
 
-        const deckLinkDisplay = hideInfo ? "*(Deck link hidden until all players lock in their commanders!)*" : after.deck;
+        const normalizedDeckUrl = normalizeSafeHttpsUrl(after.deck, ALLOWED_DISCORD_DECK_HOSTS);
+        const safeDeckUrl = normalizedDeckUrl ? `<${normalizedDeckUrl}>` : "(Invalid deck URL)";
+        const deckLinkDisplay = hideInfo ? "*(Deck link hidden until all players lock in their commanders!)*" : safeDeckUrl;
 
         if (!wasReady && isReady) {
             title = "Ready for Battle! ✅";
             body = `${after.name}'s deck is fully legal and under budget!`;
-            await sendDiscordWebhook(event.params.roomId, `✅ **${after.name}**'s deck is fully legal, under budget, and **Ready for Battle**!\n${deckLinkDisplay}`);
+            await sendDiscordWebhook(roomId, `✅ **${safeNameMd}**'s deck is fully legal, under budget, and **Ready for Battle**!\n${deckLinkDisplay}`);
         } else if (!before.deck && after.deck && !isReady) {
             title = "Deck Sealed! 🛡️";
             body = `${after.name} has submitted a deck link.`;
-            await sendDiscordWebhook(event.params.roomId, `🛡️ **${after.name}** has sealed their deck!\n${deckLinkDisplay}`);
+            await sendDiscordWebhook(roomId, `🛡️ **${safeNameMd}** has sealed their deck!\n${deckLinkDisplay}`);
         }
     }
 
     if (title && body) {
-        return sendRoomNotification(event.params.roomId, {
-            title: title, body: body, url: `/?room=${event.params.roomId}`
+        return sendRoomNotification(roomId, {
+            title, body, url: `/?room=${roomId}`
         }, after.uid);
     }
 });
 
 exports.notifyBattleScheduled = onValueWritten({ ref: "/rooms/{roomId}/meetup", instance: "commander-challenge-default-rtdb", region: "europe-west1" }, async (event) => {
+    const roomId = event.params?.roomId;
+    if (!ROOM_ID_RE.test(roomId || "")) return;
+
     const before = event.data.before.val();
     const after = event.data.after.val();
 
-    if (!after) return; // Meetup was completely canceled/removed
+    if (!after) return;
 
-    // If the meetup is brand new or the date was changed
     if (!before || before.date !== after.date) {
         const dateObj = new Date(after.date);
-        const dateStr = dateObj.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-        let discordMsg = `📅 **Battle Scheduled!**\n**Date:** ${dateStr}\n**Format:** ${after.format}\n**Prize:** ${after.prize}`;
-        if (after.location) discordMsg += `\n**Location:** ${after.location}`;
-        await sendDiscordWebhook(event.params.roomId, discordMsg);
+        const dateStr = dateObj.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        const safeFormat = escapeDiscordMarkdown(String(after.format || "Commander"), 60);
+        const safePrize = escapeDiscordMarkdown(String(after.prize || "Glory"), 80);
+        const safeLocation = after.location ? escapeDiscordMarkdown(String(after.location), 80) : "";
 
-        return sendRoomNotification(event.params.roomId, {
+        let discordMsg = `📅 **Battle Scheduled!**\n**Date:** ${dateStr}\n**Format:** ${safeFormat}\n**Prize:** ${safePrize}`;
+        if (safeLocation) discordMsg += `\n**Location:** ${safeLocation}`;
+        await sendDiscordWebhook(roomId, discordMsg);
+
+        return sendRoomNotification(roomId, {
             title: "Battle Scheduled! 📅",
-            body: `A match is set for ${dateStr}. Format: ${after.format}`,
-            url: `/?room=${event.params.roomId}`
+            body: `A match is set for ${dateStr}. Format: ${safeFormat}`,
+            url: `/?room=${roomId}`
         });
     }
 
-    // If the date remained the same, check if player availability toggled
     if (before && after && before.date === after.date) {
         const beforeCant = before.cantMakeIt || {};
         const afterCant = after.cantMakeIt || {};
         const allKeys = new Set([...Object.keys(beforeCant), ...Object.keys(afterCant)]);
 
         for (const playerId of allKeys) {
-            const wasCantMakeIt = beforeCant[playerId];
-            const isCantMakeIt = afterCant[playerId];
+            if (!SAFE_ID_RE.test(playerId) || RESERVED_PROTO_KEYS.has(playerId)) continue;
+            const wasCantMakeIt = Object.hasOwn(beforeCant, playerId) ? beforeCant[playerId] : undefined;
+            const isCantMakeIt = Object.hasOwn(afterCant, playerId) ? afterCant[playerId] : undefined;
             if (wasCantMakeIt !== isCantMakeIt) {
-                const playerSnap = await admin.database().ref(`rooms/${event.params.roomId}/players/${playerId}`).once('value');
+                const playerSnap = await admin.database().ref(`rooms/${roomId}/players/${playerId}`).once("value");
                 const pData = playerSnap.val();
                 if (pData && pData.name) {
+                    const safePName = escapeDiscordMarkdown(String(pData.name), 32);
                     if (!wasCantMakeIt && isCantMakeIt) {
-                        await sendDiscordWebhook(event.params.roomId, `⚠️ **${pData.name}** can no longer make the scheduled date!`);
-                        await sendRoomNotification(event.params.roomId, {
+                        await sendDiscordWebhook(roomId, `⚠️ **${safePName}** can no longer make the scheduled date!`);
+                        await sendRoomNotification(roomId, {
                             title: "Battle Update ⚠️",
                             body: `${pData.name} can no longer make the scheduled date!`,
-                            url: `/?room=${event.params.roomId}`
+                            url: `/?room=${roomId}`
                         }, pData.uid);
                     } else if (wasCantMakeIt && !isCantMakeIt) {
-                        await sendDiscordWebhook(event.params.roomId, `✅ **${pData.name}** can make the scheduled date again!`);
-                        await sendRoomNotification(event.params.roomId, {
+                        await sendDiscordWebhook(roomId, `✅ **${safePName}** can make the scheduled date again!`);
+                        await sendRoomNotification(roomId, {
                             title: "Battle Update ✅",
                             body: `${pData.name} can make the scheduled date again!`,
-                            url: `/?room=${event.params.roomId}`
+                            url: `/?room=${roomId}`
                         }, pData.uid);
                     }
                 }
@@ -1462,42 +2480,73 @@ exports.notifyBattleScheduled = onValueWritten({ ref: "/rooms/{roomId}/meetup", 
 });
 
 exports.notifyWinnerDeclared = onValueCreated({ ref: "/rooms/{roomId}/history/{historyId}", instance: "commander-challenge-default-rtdb", region: "europe-west1" }, async (event) => {
-    const history = event.data.val();
-    const edhrecSlug = history.commander.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const edhrecLink = `https://edhrec.com/commanders/${edhrecSlug}`;
-    await sendDiscordWebhook(event.params.roomId, `🏆 **${history.winnerName}** has claimed victory with **${history.commander}**!\n${edhrecLink}\nCongratulations to the champion!`);
+    const roomId = event.params?.roomId;
+    if (!ROOM_ID_RE.test(roomId || "")) return;
 
-    return sendRoomNotification(event.params.roomId, {
+    const history = event.data.val();
+    if (!history || typeof history.commander !== "string" || typeof history.winnerName !== "string") {
+        return;
+    }
+
+    const edhrecSlug = history.commander.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const edhrecLink = `https://edhrec.com/commanders/${edhrecSlug}`;
+    const safeWinner = escapeDiscordMarkdown(history.winnerName, 40);
+    const safeCommander = escapeDiscordMarkdown(history.commander, 120);
+    await sendDiscordWebhook(roomId, `🏆 **${safeWinner}** has claimed victory with **${safeCommander}**!\n${edhrecLink}\nCongratulations to the champion!`);
+
+    return sendRoomNotification(roomId, {
         title: "Winner Declared! 🏆",
         body: `${history.winnerName} has claimed victory with ${history.commander}!`,
-        url: `/?room=${event.params.roomId}`
+        url: `/?room=${roomId}`
     });
 });
 
-exports.adminClearTokens = onCall(async (request) => {
+exports.adminClearTokens = onCall({ cors: getAllowedOrigins() }, async (request) => {
     await verifyIsAdmin(request.auth);
 
-    const targetUid = request.data.targetUid;
-    if (!targetUid) throw new HttpsError('invalid-argument', 'Missing target UID.');
+    const targetUid = request.data?.targetUid;
+    assertValidSafeId(targetUid, "targetUid");
 
     await admin.database().ref(`users/${targetUid}/fcmTokens`).remove();
     return { success: true };
 });
 
-exports.getDeckPrice = onCall({ cors: true, timeoutSeconds: 60, memory: "256MiB" }, async (request) => {
-    const { deckUrl } = request.data || {};
-    if (!deckUrl) {
-        throw new HttpsError('invalid-argument', 'The function must be called with a "deckUrl" argument.');
+exports.getDeckPrice = onCall({ cors: getAllowedOrigins(), timeoutSeconds: 60, memory: "256MiB" }, async (request) => {
+    if (!request.auth || !request.auth.uid) {
+        throw new HttpsError("unauthenticated", "Not authenticated.");
     }
-    if (!deckUrl.includes("moxfield.com") && !deckUrl.includes("archidekt.com")) {
-        throw new HttpsError('invalid-argument', 'Only Moxfield and Archidekt URLs are supported.');
+    const rate = checkRateLimit(`price:${request.auth.uid}`, 30, 60 * 1000);
+    if (!rate.allowed) {
+        throw new HttpsError("resource-exhausted", "Rate limit exceeded. Please wait a moment.");
+    }
+
+    const { deckUrl } = request.data || {};
+    if (typeof deckUrl !== "string" || !deckUrl.trim() || deckUrl.length > 500) {
+        throw new HttpsError("invalid-argument", "A valid 'deckUrl' string is required.");
+    }
+
+    let parsedUrl;
+    try {
+        parsedUrl = new URL(deckUrl.trim());
+    } catch (_) {
+        throw new HttpsError("invalid-argument", "Invalid deck URL.");
+    }
+    if (parsedUrl.protocol !== "https:" || parsedUrl.username || parsedUrl.password) {
+        throw new HttpsError("invalid-argument", "Only HTTPS deck URLs without credentials are supported.");
+    }
+
+    const host = parsedUrl.hostname.toLowerCase();
+    const isArchidekt = host === "archidekt.com" || host === "www.archidekt.com";
+    const isMoxfield = host === "moxfield.com" || host === "www.moxfield.com";
+    if (!isArchidekt && !isMoxfield) {
+        throw new HttpsError("invalid-argument", "Only Moxfield and Archidekt URLs are supported.");
     }
 
     try {
-        if (deckUrl.includes("archidekt.com")) {
-            const archMatch = deckUrl.match(/decks\/(\d+)/);
+        if (isArchidekt) {
+            const archMatch = parsedUrl.pathname.match(/^\/(?:api\/)?decks\/(\d{1,12})(?:\/|$)/);
             const deckId = archMatch ? archMatch[1] : null;
-            if (!deckId) throw new HttpsError('invalid-argument', 'Invalid Archidekt URL.');
+            if (!deckId) throw new HttpsError("invalid-argument", "Invalid Archidekt URL.");
 
             const response = await fetchWithRetry(`https://archidekt.com/api/decks/${deckId}/`, {
                 headers: {
@@ -1507,17 +2556,17 @@ exports.getDeckPrice = onCall({ cors: true, timeoutSeconds: 60, memory: "256MiB"
                 timeoutMs: 8000
             }, 2);
             if (!response.ok) {
-                if (response.status === 404) throw new HttpsError('not-found', 'Archidekt deck not found. Ensure it is public.');
-                if (response.status === 429) throw new HttpsError('resource-exhausted', 'Archidekt rate limit reached. Please wait a moment.');
-                throw new HttpsError('internal', `Archidekt API failed with status: ${response.status}`);
+                if (response.status === 404) throw new HttpsError("not-found", "Archidekt deck not found. Ensure it is public.");
+                if (response.status === 429) throw new HttpsError("resource-exhausted", "Archidekt rate limit reached. Please wait a moment.");
+                throw new HttpsError("internal", "Failed to fetch deck data from Archidekt.");
             }
             return await response.json();
         }
 
-        if (deckUrl.includes("moxfield.com")) {
-            const moxMatch = deckUrl.match(/decks\/([a-zA-Z0-9_-]+)/);
+        if (isMoxfield) {
+            const moxMatch = parsedUrl.pathname.match(/^\/decks\/([A-Za-z0-9_-]{4,64})(?:\/|$)/);
             const deckId = moxMatch ? moxMatch[1] : null;
-            if (!deckId) throw new HttpsError('invalid-argument', 'Invalid Moxfield URL.');
+            if (!deckId) throw new HttpsError("invalid-argument", "Invalid Moxfield URL.");
 
             const response = await fetchWithRetry(`https://api.moxfield.com/v2/decks/all/${deckId}`, {
                 headers: {
@@ -1527,19 +2576,19 @@ exports.getDeckPrice = onCall({ cors: true, timeoutSeconds: 60, memory: "256MiB"
                 timeoutMs: 8000
             }, 2);
             if (!response.ok) {
-                if (response.status === 403) throw new HttpsError('permission-denied', 'Moxfield blocked automated access (Cloudflare). Use "Paste Decklist Text" to import.');
-                if (response.status === 404) throw new HttpsError('not-found', 'Moxfield deck not found. Ensure it is public.');
-                throw new HttpsError('internal', `Moxfield API failed with status: ${response.status}`);
+                if (response.status === 403) throw new HttpsError("permission-denied", "Moxfield blocked automated access (Cloudflare). Use \"Paste Decklist Text\" to import.");
+                if (response.status === 404) throw new HttpsError("not-found", "Moxfield deck not found. Ensure it is public.");
+                throw new HttpsError("internal", "Failed to fetch deck data from Moxfield.");
             }
             return await response.json();
         }
     } catch (error) {
         if (error instanceof HttpsError) throw error;
         console.error("Deck price fetch error:", error);
-        throw new HttpsError('internal', error.message || 'Failed to fetch deck data from the source API.');
+        throw new HttpsError("internal", "Failed to fetch deck data from the source API.");
     }
 
-    throw new HttpsError('unknown', 'Could not process the provided URL.');
+    throw new HttpsError("unknown", "Could not process the provided URL.");
 });
 
 // ==================== ARCHIDEKT COMPARATOR & COLLECTION TOOLS ====================
@@ -1556,53 +2605,156 @@ exports.summarizeMatch = archidekt.summarizeMatch;
 exports.recommendCardsFromEnteredDecks = archidekt.recommendCardsFromEnteredDecks;
 
 // ==================== HEADLESS FORGE MATCH SIMULATION PROXY ====================
-exports.simulateStream = onRequest({ cors: true, timeoutSeconds: 300, memory: "256MiB" }, (req, res) => {
-    if (req.method === 'OPTIONS') {
-        res.set('Access-Control-Allow-Origin', '*');
-        res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-        res.set('Access-Control-Allow-Headers', 'Content-Type');
-        res.status(204).send('');
-        return;
+exports.simulateStream = onRequest({ cors: false, timeoutSeconds: 300, memory: "256MiB" }, async (req, res) => {
+    if (!applyCors(req, res, ["POST", "OPTIONS"])) return;
+
+    let decoded;
+    try {
+        decoded = await verifyBearerToken(req, admin, { allowAnonymous: false, checkRevoked: true });
+    } catch (err) {
+        if (err instanceof HttpError) {
+            return res.status(err.statusCode).json({ error: err.publicMessage });
+        }
+        return res.status(401).json({ error: "Authentication required." });
     }
 
-    res.set('Access-Control-Allow-Origin', '*');
-    res.set('Content-Type', 'text/event-stream');
-    res.set('Cache-Control', 'no-cache');
-    res.set('Connection', 'keep-alive');
-    res.set('X-Accel-Buffering', 'no');
+    const rate = checkRateLimit(`sim:${decoded.uid}`, 12, 5 * 60 * 1000);
+    if (!rate.allowed) {
+        return res.status(429).json({ error: "Too many simulation requests. Please wait a few minutes." });
+    }
+
+    const body = req.body;
+    if (!isPlainObject(body)) {
+        return res.status(400).json({ error: "Invalid simulation request payload." });
+    }
+
+    let serializedLength = 0;
+    try {
+        serializedLength = Buffer.byteLength(JSON.stringify(body), "utf8");
+    } catch (_) {
+        return res.status(400).json({ error: "Invalid JSON payload." });
+    }
+    if (serializedLength > 262144) {
+        return res.status(413).json({ error: "Simulation payload exceeds 256 KB limit." });
+    }
+
+    const games = body.games !== undefined ? Number(body.games) : 1;
+    if (!Number.isInteger(games) || games !== 1) {
+        return res.status(400).json({ error: "Invalid 'games' parameter (must be 1)." });
+    }
+
+    if (!Array.isArray(body.decks) || body.decks.length < 2 || body.decks.length > 4) {
+        return res.status(400).json({ error: "Simulation requires between 2 and 4 decks." });
+    }
+
+    const sanitizedDecks = [];
+    for (let i = 0; i < body.decks.length; i++) {
+        const d = body.decks[i];
+        if (!isPlainObject(d)) {
+            return res.status(400).json({ error: `Invalid deck entry at index ${i}.` });
+        }
+        if (typeof d.name !== "string" || !d.name.trim() || d.name.trim().length > 64) {
+            return res.status(400).json({ error: `Invalid deck name at index ${i}.` });
+        }
+        if (d.commander !== undefined && d.commander !== null && (typeof d.commander !== "string" || d.commander.length > 120)) {
+            return res.status(400).json({ error: `Invalid commander at index ${i}.` });
+        }
+        if (typeof d.deckContent !== "string" || !d.deckContent.trim() || d.deckContent.length > 20000) {
+            return res.status(400).json({ error: `Invalid deckContent at index ${i}.` });
+        }
+        sanitizedDecks.push({
+            name: d.name.replace(/[\x00-\x1F\x7F]/g, "").trim(),
+            commander: d.commander ? d.commander.replace(/[\x00-\x1F\x7F]/g, "").trim() : "",
+            deckContent: d.deckContent
+        });
+    }
+
+    const forgeHost = process.env.FORGE_SIM_HOST;
+    if (!forgeHost || !/^[A-Za-z0-9.-]{1,253}$/.test(forgeHost)) {
+        console.error("[simulateStream] FORGE_SIM_HOST is not configured or invalid.");
+        return res.status(503).json({ error: "Simulation service is not configured." });
+    }
+
+    const currentActive = activeSimulations.get(decoded.uid) || 0;
+    if (currentActive >= 2) {
+        return res.status(429).json({ error: "Maximum concurrent simulations reached for your account." });
+    }
+    activeSimulations.set(decoded.uid, currentActive + 1);
+
+    let cleanedUp = false;
+    const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        const count = activeSimulations.get(decoded.uid) || 1;
+        if (count <= 1) activeSimulations.delete(decoded.uid);
+        else activeSimulations.set(decoded.uid, count - 1);
+    };
+
+    res.set("Content-Type", "text/event-stream");
+    res.set("Cache-Control", "no-cache");
+    res.set("Connection", "keep-alive");
+    res.set("X-Accel-Buffering", "no");
     if (res.flushHeaders) res.flushHeaders();
 
-    const postData = JSON.stringify(req.body || {});
+    const postData = JSON.stringify({
+        format: "Commander",
+        games: 1,
+        decks: sanitizedDecks
+    });
 
-    const proxyReq = http.request({
-        hostname: process.env.FORGE_SIM_HOST || '132.145.25.49',
-        port: parseInt(process.env.FORGE_SIM_PORT || '8080', 10),
-        path: '/api/simulate/stream',
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Content-Length': Buffer.byteLength(postData)
-        },
+    const useHttps = process.env.FORGE_SIM_PROTOCOL === "https";
+    const transport = useHttps ? https : http;
+    const defaultPort = useHttps ? "443" : "8080";
+    const port = clampInt(process.env.FORGE_SIM_PORT || defaultPort, 1, 65535, 8080);
+
+    const headers = {
+        "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(postData)
+    };
+    if (process.env.FORGE_SIM_SECRET) {
+        headers["X-Forge-Secret"] = process.env.FORGE_SIM_SECRET;
+    }
+
+    const proxyReq = transport.request({
+        hostname: forgeHost,
+        port,
+        path: "/api/simulate/stream",
+        method: "POST",
+        headers,
         timeout: 280000
     }, (proxyRes) => {
-        proxyRes.on('data', (chunk) => {
+        proxyRes.on("data", (chunk) => {
             res.write(chunk);
             if (res.flush) res.flush();
         });
-        proxyRes.on('end', () => {
+        proxyRes.on("end", () => {
+            cleanup();
+            res.end();
+        });
+        proxyRes.on("error", (err) => {
+            console.error("Error reading from Forge simulation stream:", err.message);
+            cleanup();
+            res.write(`data: ${JSON.stringify({ type: "error", message: "Simulation engine connection error." })}\n\n`);
             res.end();
         });
     });
 
-    proxyReq.on('error', (err) => {
-        console.error('Error proxying to Forge simulation engine:', err);
-        res.write(`data: ${JSON.stringify({ type: 'error', message: 'Simulation engine connection error: ' + err.message })}\n\n`);
+    res.on("close", () => {
+        cleanup();
+        if (typeof proxyReq.destroy === "function") proxyReq.destroy();
+    });
+
+    proxyReq.on("error", (err) => {
+        console.error("Error proxying to Forge simulation engine:", err.message);
+        cleanup();
+        res.write(`data: ${JSON.stringify({ type: "error", message: "Simulation engine connection error." })}\n\n`);
         res.end();
     });
 
-    proxyReq.on('timeout', () => {
-        proxyReq.destroy();
-        res.write(`data: ${JSON.stringify({ type: 'error', message: 'Simulation request timed out.' })}\n\n`);
+    proxyReq.on("timeout", () => {
+        cleanup();
+        if (typeof proxyReq.destroy === "function") proxyReq.destroy();
+        res.write(`data: ${JSON.stringify({ type: "error", message: "Simulation request timed out." })}\n\n`);
         res.end();
     });
 

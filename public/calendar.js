@@ -1,8 +1,9 @@
-import { db } from './firebase-setup.js?v=12.2';
+import { db } from './firebase-setup.js?v=12.3';
 import { ref, get, update, remove, onValue } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
+import { escapeHtml } from './security-utils.js?v=12.3';
 
 export function initCalendarModule(utils, state) {
-    const { playSound, showToast, sanitizeHTML } = utils;
+    const { playSound, showToast } = utils;
 
     const formatSelect = document.getElementById('battleFormat');
     if(formatSelect) {
@@ -75,7 +76,7 @@ export function initCalendarModule(utils, state) {
                 ['AM', 'PM'].forEach(time => {
                     const slotKey = `${dateKey}_${time}`; const isSelected = myAvail.includes(slotKey);
                     let count = 0; let availP = [];
-                    playerIds.forEach(pid => { if(players[pid].availability && players[pid].availability.includes(slotKey)) { count++; availP.push(sanitizeHTML(players[pid].name)); } });
+                    playerIds.forEach(pid => { if(players[pid].availability && players[pid].availability.includes(slotKey)) { count++; availP.push(escapeHtml(players[pid].name)); } });
                     const btn = document.createElement('div'); btn.className = `avail-slot ${isSelected ? 'selected' : ''}`;
                     const tHtml = count > 0 ? `<div class="avail-tooltip"><strong style="color:var(--gold);">Available:</strong><br>${availP.join('<br>')}</div>` : '';
 

@@ -1,6 +1,7 @@
-import { db } from './firebase-setup.js?v=12.2';
-import { fetchDeckPriceLocal, fetchDeckFromAPI } from './deck-parser.js?v=12.2';
+import { db, auth, functions } from './firebase-setup.js?v=12.3';
+import { fetchDeckPriceLocal, fetchDeckFromAPI } from './deck-parser.js?v=12.3';
 import { ref, get, update } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
+import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 
 export function initDeckActionsModule(utils, state) {
     const { playSound, showToast, showConfirm } = utils;
@@ -74,14 +75,20 @@ export function initDeckActionsModule(utils, state) {
 
     window.refreshAllPrices = async () => {
         playSound('sfx-click');
-        if (!state.isHost) return showToast("Only the Host can bulk refresh decks.", true);
+        const uid = auth.currentUser?.uid;
+        if (!uid) return showToast("You must be signed in to perform this action.", true);
 
         const roomSnap = await get(ref(db, `rooms/${state.currentRoom}`));
         const roomData = roomSnap.val();
-        if (!roomData || !roomData.players) return showToast("No players found.", true);
+        if (!roomData || roomData.hostUid !== uid) {
+            state.isHost = false;
+            return showToast("Only the Host can bulk refresh decks.", true);
+        }
+        state.isHost = true;
+        if (!roomData.players) return showToast("No players found.", true);
 
         const settings = roomData.settings;
-        const updates = {};
+        const priceUpdates = {};
         
         showToast("Recalculating all decks... This may take a moment.", false, 0);
         let updatedCount = 0;
@@ -97,26 +104,39 @@ export function initDeckActionsModule(utils, state) {
                         const isBracketLegal = maxBracket === 0 || !res.deckBracket || res.deckBracket <= maxBracket;
                         const overallLegal = isSizeLegal && isBracketLegal;
 
-                        updates[`rooms/${state.currentRoom}/players/${pId}/deckPrice`] = res.total || 0;
-                        updates[`rooms/${state.currentRoom}/players/${pId}/isLegal`] = overallLegal;
-                        updates[`rooms/${state.currentRoom}/players/${pId}/deckSize`] = res.deckSize;
-                        updates[`rooms/${state.currentRoom}/players/${pId}/deckSalt`] = res.deckSalt;
-                        updates[`rooms/${state.currentRoom}/players/${pId}/deckBracket`] = res.deckBracket;
-                        updates[`rooms/${state.currentRoom}/players/${pId}/wotcBracket`] = res.wotcBracket || 2;
-                        updates[`rooms/${state.currentRoom}/players/${pId}/legalityViolations`] = res.validationDetails?.violations || [];
-                        if (res.commanderArt) updates[`rooms/${state.currentRoom}/players/${pId}/image`] = res.commanderArt;
+                        const playerUpdate = {
+                            deckPrice: res.total || 0,
+                            isLegal: overallLegal,
+                            deckSize: res.deckSize,
+                            deckSalt: res.deckSalt,
+                            deckBracket: res.deckBracket,
+                            wotcBracket: res.wotcBracket || 2,
+                            legalityViolations: res.validationDetails?.violations || []
+                        };
+                        if (res.commanderArt) playerUpdate.image = res.commanderArt;
 
                         const isNowReady = overallLegal && (maxDeckBudget === 0 || (res.total || 0) <= maxDeckBudget);
-                        if (isNowReady && pData.lockedDeckPrice === undefined) updates[`rooms/${state.currentRoom}/players/${pId}/lockedDeckPrice`] = res.total || 0;
-                        
+                        if (isNowReady && pData.lockedDeckPrice === undefined) playerUpdate.lockedDeckPrice = res.total || 0;
+
+                        priceUpdates[pId] = playerUpdate;
                         updatedCount++;
                     }
                 } catch (err) { console.error("Failed to refresh for", pData.name, err); }
             }
         }
 
-        if (Object.keys(updates).length > 0) { await update(ref(db), updates); showToast(`Successfully refreshed ${updatedCount} deck(s)!`, false, 3000, true); } 
-        else { showToast("No valid decks found to refresh.", true); }
+        if (Object.keys(priceUpdates).length > 0) {
+            try {
+                const refreshFn = httpsCallable(functions, 'hostRefreshRoomPrices');
+                await refreshFn({ roomId: state.currentRoom, priceUpdates });
+                showToast(`Successfully refreshed ${updatedCount} deck(s)!`, false, 3000, true);
+            } catch (err) {
+                console.error("hostRefreshRoomPrices failed:", err);
+                showToast(err?.message || "Failed to persist refreshed deck prices.", true);
+            }
+        } else {
+            showToast("No valid decks found to refresh.", true);
+        }
     };
 
     window.compareMyDeckWithCollection = async () => {

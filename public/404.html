@@ -127,9 +127,10 @@
         <p>This page doesn't exist or the link has expired. Head back to the Command Center to start a pod, draft packs, or check your collection.</p>
         <div class="actions">
             <a href="/" class="btn-primary">Return Home</a>
-            <button type="button" class="btn-secondary" onclick="history.back()">Go Back</button>
+            <button type="button" id="goBackBtn" class="btn-secondary" data-action="history-back">Go Back</button>
         </div>
     </main>
+    <script type="module" src="/security-utils.js?v=12.2"></script>
 </body>
 </html>
 

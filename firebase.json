@@ -4,9 +4,40 @@
     "ignore": [
       "firebase.json",
       "**/.*",
-      "**/node_modules/**"
+      "**/node_modules/**",
+      "**/arena-v1-backup/**",
+      "**/forge-engine/forge-gui-desktop-2.0.14-jar-with-dependencies.jar"
     ],
     "headers": [
+      {
+        "regex": ".*",
+        "headers": [
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "X-Frame-Options",
+            "value": "DENY"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "strict-origin-when-cross-origin"
+          },
+          {
+            "key": "Permissions-Policy",
+            "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+          },
+          {
+            "key": "Strict-Transport-Security",
+            "value": "max-age=31536000; includeSubDomains"
+          },
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self' https://arena.edhchallenge.com; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.gstatic.com https://cjrtnc.leaningtech.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://cards.scryfall.io https://svgs.scryfall.io https://api.scryfall.com https://api.dicebear.com https://storage.googleapis.com https://*.googleusercontent.com https://cdn.discordapp.com; media-src 'self'; connect-src 'self' https://*.firebasedatabase.app wss://*.firebasedatabase.app https://*.firebaseio.com wss://*.firebaseio.com https://commander-challenge.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://firebase.googleapis.com https://fcm.googleapis.com https://www.googleapis.com https://us-central1-commander-challenge.cloudfunctions.net https://comparedecks-v3miuc3wbq-uc.a.run.app https://api.scryfall.com https://cards.scryfall.io https://archidekt.com https://api.moxfield.com https://arena.edhchallenge.com https://discord.com https://cjrtnc.leaningtech.com; frame-src 'self' https://commander-challenge.firebaseapp.com https://accounts.google.com https://arena.edhchallenge.com; worker-src 'self' blob:; manifest-src 'self'"
+          }
+        ]
+      },
       {
         "source": "service-worker.js",
         "headers": [
@@ -47,10 +78,6 @@
         "source": "/forge-engine/patches.jar",
         "headers": [
           {
-            "key": "Access-Control-Allow-Origin",
-            "value": "*"
-          },
-          {
             "key": "Access-Control-Allow-Methods",
             "value": "GET, HEAD, OPTIONS"
           },
@@ -75,10 +102,6 @@
       {
         "source": "/forge-engine/**",
         "headers": [
-          {
-            "key": "Access-Control-Allow-Origin",
-            "value": "*"
-          },
           {
             "key": "Access-Control-Allow-Methods",
             "value": "GET, HEAD, OPTIONS"
@@ -178,5 +201,20 @@
         "**/.env"
       ]
     }
-  ]
+  ],
+  "emulators": {
+    "auth": {
+      "port": 9099
+    },
+    "functions": {
+      "port": 5001
+    },
+    "database": {
+      "port": 9000
+    },
+    "hosting": {
+      "port": 5000
+    },
+    "singleProjectMode": true
+  }
 }

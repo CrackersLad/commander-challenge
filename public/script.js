@@ -1,21 +1,23 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.2';
-import { fetchDeckPriceLocal } from './deck-parser.js?v=12.2';
-import { getArchives } from './data-service.js?v=12.2';
-import { initDeckActionsModule } from './deck-actions.js?v=12.2';
-import { initRoomActionsModule } from './room-actions.js?v=12.2';
-import { initPlayerViewModule } from './player-view.js?v=12.2';
-import { initAdminModule } from './admin.js?v=12.2';
-import { initCalendarModule } from './calendar.js?v=12.2';
-import { initAuthModule } from './auth.js?v=12.2';
-import { initHubModule } from './hub.js?v=12.2';
-import { initProfileModule } from './profile.js?v=12.2';
-import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.2';
-import { initWarRoom, openWarRoom } from './war-room.js?v=12.2';
-import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.2';
-import { initBoosterDraftModule } from './booster-draft.js?v=12.2';
-import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.2';
+import { db, auth, functions } from './firebase-setup.js?v=12.3';
+import { fetchDeckPriceLocal } from './deck-parser.js?v=12.3';
+import { getArchives } from './data-service.js?v=12.3';
+import { initDeckActionsModule } from './deck-actions.js?v=12.3';
+import { initRoomActionsModule } from './room-actions.js?v=12.3';
+import { initPlayerViewModule } from './player-view.js?v=12.3';
+import { initAdminModule } from './admin.js?v=12.3';
+import { initCalendarModule } from './calendar.js?v=12.3';
+import { initAuthModule } from './auth.js?v=12.3';
+import { initHubModule } from './hub.js?v=12.3';
+import { initProfileModule } from './profile.js?v=12.3';
+import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.3';
+import { initWarRoom, openWarRoom } from './war-room.js?v=12.3';
+import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.3';
+import { initBoosterDraftModule } from './booster-draft.js?v=12.3';
+import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.3';
 import { ref, set, get, onValue, update, remove, increment, runTransaction, onDisconnect } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
+import { signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
+import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.3';
 
 window.openCardInspector = openCardInspector;
 
@@ -34,7 +36,7 @@ let currentRoom = localStorage.getItem('roomCode') || null;
 let currentPlayerId = localStorage.getItem('playerId') || 'temp_' + Date.now().toString();
 let currentPlayerName = localStorage.getItem('playerName') || "";
 let currentPlayerAvatar = localStorage.getItem('playerAvatar') || null;
-let isHost = localStorage.getItem('isHost') === 'true';
+let isHost = false;
 
 // --- GLOBAL EVENT LISTENERS ---
 
@@ -74,8 +76,9 @@ if (initialGlobalName && currentPlayerName) {
     initialGlobalName.innerText = currentPlayerName;
 }
 const initialGlobalAvatar = document.getElementById('globalAvatar');
-if (initialGlobalAvatar && currentPlayerAvatar) {
-    initialGlobalAvatar.src = currentPlayerAvatar;
+const safeInitialAvatar = safeHttpUrl(currentPlayerAvatar, '');
+if (initialGlobalAvatar && safeInitialAvatar) {
+    initialGlobalAvatar.src = safeInitialAvatar;
     initialGlobalAvatar.style.display = 'block';
 }
 
@@ -137,8 +140,8 @@ function fetchAndPopulateSets() {
                 if (quickSetsContainer && releasedSets.length > 0) {
                     const topSets = releasedSets.slice(0, 7);
                     quickSetsContainer.innerHTML = topSets.map((s, idx) => `
-                        <button type="button" class="quick-set-chip ${idx === 0 ? 'active' : ''}" data-set="${s.code}">
-                            ${sanitizeHTML(s.name.split(':')[0])} (${s.code.toUpperCase()})
+                        <button type="button" class="quick-set-chip ${idx === 0 ? 'active' : ''}" data-set="${escapeHtml(s.code)}">
+                            ${escapeHtml(s.name.split(':')[0])} (${escapeHtml(String(s.code || '').toUpperCase())})
                         </button>
                     `).join('');
 
@@ -212,12 +215,10 @@ function resolveClientSet(rawInput) {
 }
 
 function sanitizeHTML(str) {
-    if (!str) return "";
-    return str.replace(/[&<>'"]/g, 
-        tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag)
-    );
+    return escapeHtml(str);
 }
-window.sanitizeHTML = sanitizeHTML;
+window.sanitizeHTML = escapeHtml;
+window.escapeHtml = escapeHtml;
 
 function getColorBadges(colors) {
     if (!colors || colors.length === 0) return `<span class="mana-badge mana-C">C</span>`;
@@ -245,9 +246,9 @@ onValue(ref(db, 'stats'), (snap) => {
     const rEl = document.getElementById('stat-rooms');
     const cEl = document.getElementById('stat-rolled');
     
-    if (pEl) pEl.innerText = data.totalPlayers || 0;
-    if (rEl) rEl.innerText = data.activeRooms || 0;
-    if (cEl) cEl.innerText = data.commandersRolled || 0;
+    if (pEl) pEl.innerText = Math.max(0, Number(data.totalPlayers) || 0);
+    if (rEl) rEl.innerText = Math.max(0, Number(data.activeRooms) || 0);
+    if (cEl) cEl.innerText = Math.max(0, Number(data.commandersRolled) || 0);
 });
 
 window.establishPresence = () => {
@@ -519,8 +520,177 @@ function switchView(viewId, pushState = true) {
     if (pushState) {
         window.history.pushState({ viewId }, '', `#${viewId}`);
     }
+    if (typeof window.syncCommandDeckNav === 'function') {
+        window.syncCommandDeckNav(viewId);
+    }
 }
 window.switchView = switchView;
+
+// Command Deck Shell Controller (Sidebar active state, workspace title, vault KPI & shortcuts)
+(function initCommandDeckShell() {
+    const VIEW_TITLES = {
+        'view-lobby': 'Playgroup Lobby',
+        'view-dashboard': 'Pod Draft Dashboard',
+        'view-player': 'Commander Roll',
+        'view-booster-draft': 'Booster Draft Pod',
+        'view-booster-simulator': 'Pack & Box Cracker',
+        'view-collection-hub': 'Collection & Decks Vault',
+        'view-deck-builder': 'Deck Builder',
+        'view-hall-of-fame': 'Hall of Fame',
+        'view-profile': 'Challenger Profile',
+        'view-admin': 'Admin Console'
+    };
+
+    function getDisplayPlayerName() {
+        const g = document.getElementById('globalAccountName')?.textContent?.trim();
+        const inp = document.getElementById('playerNameInput')?.value?.trim();
+        if (g && g !== 'Guest') return g;
+        if (inp) return inp;
+        return g || 'Challenger';
+    }
+
+    function getGreetingPrefix() {
+        const hr = new Date().getHours();
+        if (hr < 12) return 'Good morning';
+        if (hr < 18) return 'Good afternoon';
+        return 'Good evening';
+    }
+
+    function refreshVaultKpi() {
+        const countEl = document.getElementById('cdVaultCardCount');
+        const subEl = document.getElementById('cdVaultCardSub');
+        if (!countEl) return;
+        try {
+            let totalCards = 0;
+            const profilesRaw = localStorage.getItem('mtg_collection_profiles_v1') || localStorage.getItem('collectionProfiles');
+            if (profilesRaw) {
+                const parsed = JSON.parse(profilesRaw);
+                const activeKey = localStorage.getItem('mtg_active_collection_profile') || 'default';
+                const prof = parsed?.[activeKey] || Object.values(parsed || {})[0];
+                if (prof && typeof prof.cardCount === 'number') totalCards = prof.cardCount;
+            }
+            if (!totalCards) {
+                const savedRaw = localStorage.getItem('mtg_saved_collection_meta') || localStorage.getItem('savedCollectionMeta');
+                if (savedRaw) {
+                    const meta = JSON.parse(savedRaw);
+                    if (meta && Number(meta.cardCount) > 0) totalCards = Number(meta.cardCount);
+                }
+            }
+            if (totalCards > 0) {
+                countEl.textContent = totalCards.toLocaleString();
+                if (subEl) subEl.textContent = 'Cards synced in vault';
+            }
+        } catch (_) {}
+    }
+
+    function syncSidebarIdentity() {
+        const name = getDisplayPlayerName();
+        const sideName = document.getElementById('cdSidebarAccountName');
+        const sideInit = document.getElementById('cdSidebarAvatarInitial');
+        if (sideName) sideName.textContent = name;
+        if (sideInit) sideInit.textContent = (name.charAt(0) || 'G').toUpperCase();
+
+        const activeView = document.querySelector('.view-section.active')?.id || 'view-landing';
+        const titleEl = document.getElementById('cdWorkspaceTitle');
+        if (titleEl && activeView === 'view-landing') {
+            titleEl.textContent = name && name !== 'Guest' && name !== 'Challenger'
+                ? `${getGreetingPrefix()}, ${name}`
+                : 'Command Deck';
+        }
+    }
+
+    window.syncCommandDeckNav = (viewId = 'view-landing', subTab = '') => {
+        const navKey = viewId === 'view-collection-hub'
+            ? (subTab === 'build' ? 'col-build' : 'col-deck')
+            : viewId;
+
+        document.querySelectorAll('#commandDeckSidebar .cd-nav-item[data-cd-nav]').forEach(btn => {
+            const targets = (btn.getAttribute('data-cd-nav') || '').split(',');
+            btn.classList.toggle('active', targets.includes(navKey));
+        });
+
+        const titleEl = document.getElementById('cdWorkspaceTitle');
+        const dateEl = document.getElementById('cdWorkspaceDate');
+        if (dateEl) {
+            dateEl.textContent = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+        }
+        if (titleEl) {
+            if (viewId === 'view-landing') {
+                syncSidebarIdentity();
+            } else {
+                titleEl.textContent = VIEW_TITLES[viewId] || 'Workspace';
+            }
+        }
+        refreshVaultKpi();
+    };
+
+    window.cdStartNewRoom = () => {
+        const landing = document.getElementById('view-landing');
+        if (landing && !landing.classList.contains('active')) {
+            switchView('view-landing');
+        }
+        setTimeout(() => document.getElementById('createBtn')?.click(), 30);
+    };
+
+    window.cdOpenActiveOrHostRoom = () => {
+        if (currentRoom) {
+            const status = window.latestRoomData?.settings?.status;
+            if (status === 'rolling') switchView('view-dashboard');
+            else switchView('view-lobby');
+            return;
+        }
+        switchView('view-landing');
+        const podPanel = document.getElementById('myPlaygroupsContainer');
+        if (podPanel) podPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
+
+    // Observe account name updates from auth.js & input changes
+    const globalNameEl = document.getElementById('globalAccountName');
+    if (globalNameEl && typeof MutationObserver !== 'undefined') {
+        new MutationObserver(syncSidebarIdentity).observe(globalNameEl, { childList: true, characterData: true, subtree: true });
+    }
+    document.getElementById('playerNameInput')?.addEventListener('input', syncSidebarIdentity);
+
+    // Single-key Quick Start shortcuts (A, D, R, B) when not typing in inputs or modals
+    document.addEventListener('keydown', (e) => {
+        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+        const tag = (e.target?.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+        const arenaOverlay = document.getElementById('commanderArenaOverlay');
+        if (arenaOverlay && arenaOverlay.style.display !== 'none') return;
+        if (document.querySelector('.modal-overlay.show')) return;
+
+        const key = e.key.toLowerCase();
+        if (key === 'a' && typeof window.openCommanderArena === 'function') {
+            e.preventDefault();
+            window.openCommanderArena();
+        } else if (key === 'd' && typeof window.openBoosterDraftHub === 'function') {
+            e.preventDefault();
+            window.openBoosterDraftHub();
+        } else if (key === 'r' && typeof window.quickRollCommander === 'function') {
+            e.preventDefault();
+            window.quickRollCommander();
+        } else if (key === 'b' && typeof window.openCollectionTab === 'function') {
+            e.preventDefault();
+            window.openCollectionTab('build');
+        }
+    });
+
+    setTimeout(() => {
+        if (typeof window.openCollectionTab === 'function' && !window.openCollectionTab._cdWrapped) {
+            const origOpenCol = window.openCollectionTab;
+            const wrapped = function(tab, options) {
+                const res = origOpenCol.apply(this, arguments);
+                window.syncCommandDeckNav('view-collection-hub', tab);
+                return res;
+            };
+            wrapped._cdWrapped = true;
+            window.openCollectionTab = wrapped;
+        }
+        const activeId = document.querySelector('.view-section.active')?.id || 'view-landing';
+        window.syncCommandDeckNav(activeId);
+    }, 0);
+})();
 window.isMobileDevice = () => {
     return window.innerWidth <= 900 || ('ontouchstart' in window && window.innerWidth <= 1024) || /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 };
@@ -682,60 +852,51 @@ window.handleFeedbackSubmit = async (e) => {
         btn.innerHTML = `<span class="mana-spinner" style="width:12px; height:12px;"></span> Sending...`;
     }
 
-    let emailDelivered = false;
+    let feedbackDelivered = false;
+    let feedbackError = '';
 
-    // 1. Direct browser-to-FormSubmit delivery (guarantees native browser Origin/Referer headers)
+    // Submit feedback strictly to our first-party /submitFeedback Cloud Function
     try {
-        const fsRes = await fetch('https://formsubmit.co/ajax/crackerslad@gmail.com', {
-            method: 'POST',
-            headers: { 
-                'Content-Type': 'application/json', 
-                'Accept': 'application/json' 
-            },
-            body: JSON.stringify({
-                _subject: `[Commander Challenge ${category}] from ${name}`,
-                _template: 'box',
-                _captcha: 'false',
-                Category: category,
-                Name: name,
-                Email: email || 'Not provided',
-                Message: message,
-                Version: document.getElementById('appVersion')?.textContent || '8.5',
-                Page: window.location.href,
-                Timestamp: new Date().toUTCString()
-            })
+        const primaryUrl = getFunctionUrl('submitFeedback');
+        const fallbackUrl = '/submitFeedback';
+        const headers = await getAuthHeaders(auth, { 'Content-Type': 'application/json' });
+        const payload = JSON.stringify({
+            name,
+            email,
+            category,
+            message,
+            appVersion: document.getElementById('appVersion')?.textContent || '12.2',
+            pageUrl: window.location.href
         });
-        const fsData = await fsRes.json().catch(() => ({}));
-        if (fsData && (fsData.success === 'true' || fsData.success === true)) {
-            emailDelivered = true;
+
+        let fbRes = await fetch(primaryUrl, { method: 'POST', headers, body: payload });
+        if (!fbRes.ok && fbRes.status >= 500 && primaryUrl !== fallbackUrl) {
+            fbRes = await fetch(fallbackUrl, { method: 'POST', headers, body: payload });
         }
-    } catch (e) {
-        console.warn("Direct form email delivery error:", e);
-    }
 
-    // 2. Also archive permanently in Firebase Realtime Database
-    try {
-        await fetch('/submitFeedback', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                name,
-                email,
-                category,
-                message,
-                appVersion: document.getElementById('appVersion')?.textContent || '8.5',
-                pageUrl: window.location.href
-            })
-        });
-    } catch (_) {}
+        if (fbRes.ok) {
+            feedbackDelivered = true;
+        } else {
+            const errJson = await fbRes.json().catch(() => ({}));
+            feedbackError = errJson?.error || `HTTP ${fbRes.status}`;
+        }
+    } catch (err) {
+        console.warn("Feedback submission error:", err);
+        feedbackError = err?.message || 'Network error';
+    }
 
     if (btn) {
         btn.disabled = false;
         btn.innerHTML = `<span>Send to Developer ➔</span>`;
     }
 
+    if (!feedbackDelivered) {
+        showToast(`Failed to send feedback: ${feedbackError || 'Please try again.'}`, true, 4000);
+        return;
+    }
+
     playSound('sfx-choose');
-    showToast("🎉 Thank you! Your feedback has been sent directly to the creator.", false, 4000, true);
+    showToast("🎉 Thank you! Your feedback has been sent.", false, 4000, true);
     const msgEl = document.getElementById('feedbackMessage');
     if (msgEl) msgEl.value = '';
     window.closeFeedbackModal();
@@ -792,7 +953,7 @@ window.launchPlaytesterSession = ({ deckName = '', deckContent = '', opponentArc
 
     // Direct new tab launch
     if (!deckContent && !deckName) {
-        window.open(arenaUrl, '_blank');
+        window.open(arenaUrl, '_blank', 'noopener,noreferrer');
         return;
     }
 
@@ -925,7 +1086,7 @@ window.toggleEmbedScale = () => {
 };
 
 window.openEmbedInNewTab = () => {
-    window.open('https://arena.edhchallenge.com', '_blank');
+    window.open('https://arena.edhchallenge.com', '_blank', 'noopener,noreferrer');
     const frame = document.getElementById('playtesterEmbedFrame');
     if (frame) frame.src = 'about:blank';
     const modal = document.getElementById('playtesterEmbedModal');
@@ -1006,8 +1167,8 @@ window.openRulesModal = async () => {
         if (s.draftFormat === 'burn_draft') formatName = 'Blind Elimination Draft';
 
         let html = `
-            <p style="margin: 8px 0;"><strong style="color:var(--gold);">Format:</strong> ${formatName}</p>
-            ${s.draftSet ? `<p style="margin: 8px 0;"><strong style="color:var(--gold);">Set:</strong> ${s.draftSetName || s.draftSet.toUpperCase()}</p>` : ''}
+            <p style="margin: 8px 0;"><strong style="color:var(--gold);">Format:</strong> ${escapeHtml(formatName)}</p>
+            ${s.draftSet ? `<p style="margin: 8px 0;"><strong style="color:var(--gold);">Set:</strong> ${escapeHtml(s.draftSetName || s.draftSet.toUpperCase())}</p>` : ''}
             <p style="margin: 8px 0;"><strong style="color:var(--gold);">Selection:</strong> ${s.selectionMode === 'both' ? 'Random & Manual' : (s.selectionMode === 'random' ? 'Random Only' : 'Manual Only')}</p>
             <p style="margin: 8px 0;"><strong style="color:var(--gold);">Cmdr Budget:</strong> ${parseFloat(s.budget) === 0 ? 'Any' : curr + s.budget}</p>
             <p style="margin: 8px 0;"><strong style="color:var(--gold);">Deck Limit:</strong> ${parseFloat(s.deckBudget) === 0 ? 'Any' : curr + s.deckBudget} <span style="font-size:0.8rem; color:#aaa;">(${s.includeCmdr !== false ? 'Includes' : 'Excludes'} Cmdr)</span></p>
@@ -1046,11 +1207,11 @@ window.openWebhookModal = async () => {
     
     let currentWebhook = '';
     try {
-        // This might fail if Firebase security rules restrict read access to webhooks
-        const snap = await get(ref(db, `webhooks/${currentRoom}/url`));
-        currentWebhook = snap.val() || '';
+        const getWebhookFn = httpsCallable(functions, 'hostGetWebhook');
+        const res = await getWebhookFn({ roomId: currentRoom });
+        currentWebhook = res?.data?.url || '';
     } catch (e) {
-        console.warn("Could not read existing webhook (likely due to security rules).", e);
+        console.warn("Could not read existing webhook:", e);
     }
 
     // Create a custom modal overlay to replace the native browser prompt
@@ -1063,7 +1224,7 @@ window.openWebhookModal = async () => {
         <div class="modal-content" style="background: #1a1a1a; padding: 20px; border-radius: 8px; border: 1px solid var(--gold); text-align: center; max-width: 400px; width: 90%;">
             <h3 style="color: var(--gold); margin-top: 0; font-family: Cinzel;">Discord Webhook</h3>
             <p style="color: #ccc; font-size: 0.9rem; margin-bottom: 15px;">Enter your Discord Webhook URL below. Leave blank to remove.</p>
-            <input type="text" id="customWebhookInput" value="${currentWebhook}" placeholder="https://discord.com/api/webhooks/..." style="width: 100%; padding: 10px; box-sizing: border-box; margin-bottom: 20px; background: #000; border: 1px solid #444; color: white; border-radius: 4px;">
+            <input type="text" id="customWebhookInput" value="${escapeHtml(currentWebhook)}" placeholder="https://discord.com/api/webhooks/..." style="width: 100%; padding: 10px; box-sizing: border-box; margin-bottom: 20px; background: #000; border: 1px solid #444; color: white; border-radius: 4px;">
             <div style="display: flex; gap: 10px; justify-content: center;">
                 <button id="saveWebhookBtn" class="select-btn" style="flex: 1; padding: 10px;">Save</button>
                 <button id="cancelWebhookBtn" class="select-btn" style="flex: 1; padding: 10px; background: transparent; border: 1px solid #ff4444; color: #ff9999;">Cancel</button>
@@ -1091,7 +1252,7 @@ window.openWebhookModal = async () => {
         playSound('sfx-click');
         const urlToSave = input.value.trim();
         
-        if (urlToSave && !urlToSave.startsWith("https://discord.com/api/webhooks/")) {
+        if (urlToSave && !/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+$/.test(urlToSave)) {
             return showToast("Invalid Discord Webhook URL.", true);
         }
         
@@ -1099,11 +1260,12 @@ window.openWebhookModal = async () => {
         saveBtn.innerText = "Saving...";
         
         try {
-            await set(ref(db, `webhooks/${currentRoom}/url`), urlToSave || null);
+            const setWebhookFn = httpsCallable(functions, 'hostSetWebhook');
+            await setWebhookFn({ roomId: currentRoom, url: urlToSave || null });
             showToast("Discord Webhook updated!", false, 3000, true);
             close();
         } catch(e) {
-            showToast("Error saving webhook: " + e.message, true);
+            showToast("Error saving webhook: " + (e?.message || 'Unknown error'), true);
             saveBtn.disabled = false;
             saveBtn.innerText = "Save";
         }
@@ -1138,16 +1300,41 @@ window.leaveChallenge = () => {
         isHost ? "As the Host, leaving will close the playgroup and kick everyone out. Are you sure?" : "Are you sure you want to leave this playgroup?", 
         async () => {
             playSound('sfx-click');
+            const roomCode = currentRoom;
+            const uid = auth.currentUser?.uid || null;
             
-            const myStatusRef = ref(db, `rooms/${currentRoom}/players/${currentPlayerId}/online`);
+            const myStatusRef = ref(db, `rooms/${roomCode}/players/${currentPlayerId}/online`);
             onDisconnect(myStatusRef).cancel().catch(() => {});
 
-            if (isHost) {
-                await remove(ref(db, `rooms/${currentRoom}`));
-                await remove(ref(db, `webhooks/${currentRoom}`));
+            let isActuallyHost = isHost;
+            try {
+                if (roomCode && uid) {
+                    const hostSnap = await get(ref(db, `rooms/${roomCode}/hostUid`));
+                    if (hostSnap.exists()) {
+                        isActuallyHost = hostSnap.val() === uid;
+                    }
+                }
+            } catch (_) {}
+
+            if (isActuallyHost) {
+                await remove(ref(db, `rooms/${roomCode}`));
+                if (uid) {
+                    await remove(ref(db, `users/${uid}/joinedRooms/${roomCode}`)).catch(() => {});
+                }
             } else {
-                await remove(ref(db, `rooms/${currentRoom}/players/${currentPlayerId}`));
+                await remove(ref(db, `rooms/${roomCode}/players/${currentPlayerId}`));
+                if (uid) {
+                    await remove(ref(db, `rooms/${roomCode}/memberUids/${uid}`)).catch(() => {});
+                    await remove(ref(db, `users/${uid}/joinedRooms/${roomCode}`)).catch(() => {});
+                }
             }
+            try {
+                let joined = JSON.parse(localStorage.getItem('joinedRooms') || '[]');
+                if (Array.isArray(joined)) {
+                    localStorage.setItem('joinedRooms', JSON.stringify(joined.filter(c => c !== roomCode)));
+                }
+            } catch (_) {}
+
             clearSession();
             currentRoom = null; isHost = false;
             if (activeRoomListener) { activeRoomListener(); activeRoomListener = null; }
@@ -1200,9 +1387,10 @@ window.clearPlayer = (id) => {
     });
 };
 
-window.pingPlayer = async (targetId) => {
+window.pingPlayer = async (targetId, btnEl = null) => {
     playSound('sfx-click');
-    const btn = document.querySelector(`button[onclick="window.pingPlayer('${targetId}')"]`);
+    const btn = btnEl || Array.from(document.querySelectorAll('button[data-action="ping-player"]'))
+        .find((b) => b.dataset.playerId === targetId) || null;
     if (btn) {
         btn.disabled = true;
         btn.style.opacity = '0.5';
@@ -1306,7 +1494,8 @@ window.copyMatchSummary = async () => {
     });
 
     const isBlind = data.settings?.blindDraft === true;
-    const allLocked = Object.values(players).every(p => p.selected);
+    const isRevealed = data.settings?.revealed === true;
+    const allLocked = isRevealed || (Object.values(players).length > 0 && Object.values(players).every(p => p.selected));
 
     sortedIds.forEach(id => {
         const p = players[id];
@@ -1327,6 +1516,8 @@ window.copyMatchSummary = async () => {
                 const deckLink = p.deck ? `<${p.deck}>` : 'No Link';
                 text += `${nameLabel}: **${p.selected}**${priceText}${saltText}${legalText}\n   🔗 ${deckLink}\n\n`;
             }
+        } else if (p.blindLocked) {
+            text += `${nameLabel}: 🔒 Locked (Blind Draft)\n\n`;
         }
         else text += `${nameLabel}: Drafting...\n\n`;
     });
@@ -1357,104 +1548,84 @@ window.startCommanderChallenge = async () => {
 
     const name = document.getElementById('playerNameInput')?.value.trim();
     if(!name) return showToast("Enter your player name at the top first so your playgroup knows who you are.", true);
-    const safeName = sanitizeHTML(name);
-    const roomCode = Math.random().toString(36).substring(2, 6).toUpperCase();
-    const pId = currentPlayerId; 
 
     const savedSettingsStr = localStorage.getItem('hostDefaultSettings');
     const defaultSettings = savedSettingsStr ? JSON.parse(savedSettingsStr) : { budget: 10, currency: 'eur', deckBudget: 50, includeCmdr: true, maxRank: 1, minRank: 500, noPartner: true, numOptions: 3, maxRerolls: 1, selectionMode: 'both', draftFormat: 'independent', maxBracket: 5 };
     defaultSettings.status = 'waiting';
-    defaultSettings.createdAt = Date.now();
-    await set(ref(db, `rooms/${roomCode}/settings`), defaultSettings);
-    
-    const hostPayload = { name: safeName, isHost: true, avatar: currentPlayerAvatar || null };
-    if (auth.currentUser) hostPayload.uid = auth.currentUser.uid;
-    await set(ref(db, `rooms/${roomCode}/players/${pId}`), hostPayload);
 
-    localStorage.setItem('roomCode', roomCode); localStorage.setItem('playerId', pId); localStorage.setItem('playerName', safeName); localStorage.setItem('isHost', 'true');
-    if (!auth.currentUser || auth.currentUser.isAnonymous) localStorage.setItem('guestName', safeName);
-    currentRoom = roomCode; currentPlayerId = pId; currentPlayerName = safeName; isHost = true;
-    trackJoinedRoom(roomCode);
-    initLobby();
+    try {
+        if (!auth.currentUser) {
+            await signInAnonymously(auth);
+        }
+        const safeAvatar = safeHttpUrl(currentPlayerAvatar, '') || null;
+        const createRoomFn = httpsCallable(functions, 'createRoom');
+        const res = await createRoomFn({
+            settings: defaultSettings,
+            player: { name, avatar: safeAvatar }
+        });
+        const roomCode = res?.data?.roomId;
+        const pId = res?.data?.playerId || auth.currentUser?.uid;
+        if (!roomCode || !pId) throw new Error("Room creation returned invalid response.");
+
+        localStorage.setItem('roomCode', roomCode);
+        localStorage.setItem('playerId', pId);
+        localStorage.setItem('playerName', name);
+        localStorage.removeItem('isHost');
+        if (!auth.currentUser || auth.currentUser.isAnonymous) localStorage.setItem('guestName', name);
+        currentRoom = roomCode; currentPlayerId = pId; currentPlayerName = name; isHost = true;
+        trackJoinedRoom(roomCode);
+        initLobby();
+    } catch (err) {
+        console.error("createRoom failed:", err);
+        showToast("Failed to create playgroup: " + (err?.message || "Unknown error"), true);
+    }
 };
 
 const joinBtn = document.getElementById('joinBtn');
 if (joinBtn) {
     joinBtn.onclick = async () => {
-    playSound('sfx-click');
+        playSound('sfx-click');
 
-    const name = document.getElementById('playerNameInput').value.trim();
-    const code = sanitizeHTML(document.getElementById('roomCodeInput').value.trim().toUpperCase());
-    if(!name || !code) return showToast("Enter both your player name and a 4-character room code to join.", true);
-    const safeName = sanitizeHTML(name);
+        const name = document.getElementById('playerNameInput').value.trim();
+        const code = document.getElementById('roomCodeInput').value.trim().toUpperCase();
+        if(!name || !code) return showToast("Enter both your player name and a 4-character room code to join.", true);
 
-    const roomSnap = await get(ref(db, `rooms/${code}`));
-    if(!roomSnap.exists()) return showToast(`Room "${code}" wasn't found. Double-check the 4-character code with your host.`, true);
-    
-    const roomData = roomSnap.val();
-    
-    // Check if this player already exists in the room (Rejoin Logic)
-    let existingId = null;
-    let existingData = null;
-
-    if (roomData.players) {
-        const foundEntry = Object.entries(roomData.players).find(([k, v]) => v.name.toLowerCase() === safeName.toLowerCase());
-        if (foundEntry) {
-            existingId = foundEntry[0];
-            existingData = foundEntry[1];
+        if (!/^[A-Za-z0-9_-]{3,32}$/.test(code)) {
+            return showToast("Invalid room code format.", true);
         }
-    }
 
-    if (existingId) {
-        showConfirm("Rejoin Playgroup?", `Player "${existingData.name}" is already in this playgroup. Is this you?`, async () => {
-            playSound('sfx-click');
-            
-            if (existingId !== currentPlayerId) {
-                // Adopt the existing ID on this device so both devices share the same session
-                currentPlayerId = existingId;
-                localStorage.setItem('playerId', existingId);
-                
-                // Update the avatar just in case it changed on this new device
-                await update(ref(db, `rooms/${code}/players/${existingId}`), { avatar: currentPlayerAvatar || null });
+        try {
+            if (!auth.currentUser) {
+                await signInAnonymously(auth);
             }
+            const safeAvatar = safeHttpUrl(currentPlayerAvatar, '') || null;
+            const joinRoomFn = httpsCallable(functions, 'joinRoom');
+            const res = await joinRoomFn({
+                roomId: code,
+                player: { name, avatar: safeAvatar }
+            });
+            const data = res?.data || {};
+            const pId = data.playerId || auth.currentUser?.uid;
 
             localStorage.setItem('roomCode', code);
-            localStorage.setItem('playerId', currentPlayerId);
-            localStorage.setItem('playerName', existingData.name);
-            localStorage.setItem('isHost', existingData.isHost ? 'true' : 'false');
-            if (!auth.currentUser || auth.currentUser.isAnonymous) localStorage.setItem('guestName', existingData.name);
-            
-            currentRoom = code; currentPlayerName = existingData.name; isHost = existingData.isHost === true;
+            localStorage.setItem('playerId', pId);
+            localStorage.setItem('playerName', name);
+            localStorage.removeItem('isHost');
+            if (!auth.currentUser || auth.currentUser.isAnonymous) localStorage.setItem('guestName', name);
+
+            currentRoom = code;
+            currentPlayerId = pId;
+            currentPlayerName = name;
+            isHost = data.isHost === true;
             trackJoinedRoom(code);
-            showToast("Welcome back!", false, 3000, true);
-            
-            // Re-fetch updated data to determine where to go
-            const latestSnap = await get(ref(db, `rooms/${code}`));
-            if (latestSnap.exists()) {
-                latestSnap.val().settings.status === 'rolling' ? initDashboard() : initLobby();
-            }
-        });
-        return;
-    }
 
-    if (roomData.settings && roomData.settings.status === 'rolling' && roomData.settings.draftFormat !== 'independent') {
-        return showToast("An interactive draft is currently in progress. You cannot join mid-draft!", true);
-    }
-
-    if (roomData.players && Object.keys(roomData.players).length >= 6) return showToast("Playgroup is full! (Max 6 players)", true);
-
-    const pId = currentPlayerId;
-    const pPayload = { name: safeName, isHost: false, avatar: currentPlayerAvatar || null };
-    if (auth.currentUser) pPayload.uid = auth.currentUser.uid;
-    await set(ref(db, `rooms/${code}/players/${pId}`), pPayload);
-
-    localStorage.setItem('roomCode', code); localStorage.setItem('playerId', pId); localStorage.setItem('playerName', safeName); localStorage.setItem('isHost', 'false');
-    if (!auth.currentUser || auth.currentUser.isAnonymous) localStorage.setItem('guestName', safeName);
-    currentRoom = code; currentPlayerId = pId; currentPlayerName = safeName; isHost = false;
-    trackJoinedRoom(code);
-
-    if(roomData.settings && roomData.settings.status === 'rolling') initDashboard();
-    else initLobby();
+            if (data.status === 'rolling') initDashboard();
+            else initLobby();
+        } catch (err) {
+            console.error("joinRoom failed:", err);
+            const msg = err?.message || `Could not join room "${code}".`;
+            showToast(msg, true);
+        }
     };
 }
 
@@ -1506,24 +1677,20 @@ function syncSettingsToUI(s) {
     }
 }
 
-function initLobby() {
-    window.establishPresence();
-    switchView('view-lobby');
-    document.getElementById('displayRoomCode').innerText = currentRoom;
-
-    document.getElementById('hostSettingsUI').style.display = 'block';
+function applyLobbyHostUI() {
     const webhookPanel = document.getElementById('webhookPanel');
     if (webhookPanel) webhookPanel.style.display = isHost ? 'block' : 'none';
 
-    if(isHost) {
+    const dropdown = document.getElementById('moreActionsDropdown');
+    const existingBtn = document.getElementById('updateWebhookBtn');
+
+    if (isHost) {
         document.getElementById('waitingMessage').style.display = 'none';
         if (document.getElementById('hostActionButtons')) document.getElementById('hostActionButtons').style.display = 'flex';
         document.querySelectorAll('#hostSettingsUI input, #hostSettingsUI select').forEach(el => el.disabled = false);
-        
+
         if (typeof window.setupAdvancedSettings === 'function') window.setupAdvancedSettings();
-        
-        const dropdown = document.getElementById('moreActionsDropdown');
-        const existingBtn = document.getElementById('updateWebhookBtn');
+
         if (dropdown && !existingBtn) {
             const webhookBtn = document.createElement('a');
             webhookBtn.href = '#';
@@ -1540,13 +1707,45 @@ function initLobby() {
         document.getElementById('waitingMessage').style.display = 'block';
         if (document.getElementById('hostActionButtons')) document.getElementById('hostActionButtons').style.display = 'none';
         document.querySelectorAll('#hostSettingsUI input, #hostSettingsUI select').forEach(el => el.disabled = true);
+        if (existingBtn) existingBtn.remove();
     }
+}
+
+function initLobby() {
+    window.establishPresence();
+    switchView('view-lobby');
+    document.getElementById('displayRoomCode').innerText = currentRoom;
+
+    document.getElementById('hostSettingsUI').style.display = 'block';
+    applyLobbyHostUI();
 
     if (activeRoomListener) { activeRoomListener(); activeRoomListener = null; }
+
+    let webhookPreloadedForRoom = null;
 
     activeRoomListener = onValue(ref(db, `rooms/${currentRoom}`), (snap) => {
         const data = snap.val();
         if (!data) return;
+
+        const currentUid = auth.currentUser?.uid || null;
+        const derivedHost = Boolean(currentUid && data.hostUid === currentUid);
+        if (derivedHost !== isHost) {
+            isHost = derivedHost;
+            applyLobbyHostUI();
+        }
+        if (isHost && webhookPreloadedForRoom !== currentRoom) {
+            webhookPreloadedForRoom = currentRoom;
+            const webhookInput = document.getElementById('settingDiscordWebhook');
+            if (webhookInput) {
+                httpsCallable(functions, 'hostGetWebhook')({ roomId: currentRoom })
+                    .then(res => {
+                        if (res?.data?.url && !webhookInput.value.trim()) {
+                            webhookInput.value = res.data.url;
+                        }
+                    })
+                    .catch(() => {});
+            }
+        }
 
         if (data.settings && data.settings.status === 'rolling') {
             if (activeRoomListener) { activeRoomListener(); activeRoomListener = null; }
@@ -1562,14 +1761,14 @@ function initLobby() {
         document.getElementById('playerCountDisplay').innerText = `Players Assembled (${playerEntries.length}/6):`;
         updateSettingsVisibility();
 
-        const currentUser = auth.currentUser;
         playerEntries.forEach(([id, p]) => {
             const li = document.createElement('li');
             li.className = 'lobby-player-card';
-            const isMe = id === currentPlayerId;
+            const isMe = id === currentPlayerId || (currentUid && p.uid === currentUid);
             const canKick = isHost && !isMe;
-            const safePlayerName = sanitizeHTML(p.name);
-            const avatarImg = p.avatar ? `<img src="${sanitizeHTML(p.avatar)}" class="lobby-player-avatar">` : `<div class="lobby-player-avatar default-avatar">🧙</div>`;
+            const safePlayerName = escapeHtml(p.name);
+            const safeAvatar = safeHttpUrl(p.avatar, '');
+            const avatarImg = safeAvatar ? `<img src="${escapeHtml(safeAvatar)}" class="lobby-player-avatar">` : `<div class="lobby-player-avatar default-avatar">🧙</div>`;
 
             li.innerHTML = `
                 <div class="lobby-player-info">
@@ -1578,7 +1777,7 @@ function initLobby() {
                     ${p.isHost ? '<span class="host-tag">HOST</span>' : ''}
                     ${isMe ? '<span class="you-tag">(YOU)</span>' : ''}
                 </div>
-                ${canKick ? `<button class="kick-btn" data-id="${id}" title="Kick Player">✖</button>` : ''}
+                ${canKick ? `<button type="button" class="kick-btn" data-id="${escapeHtml(id)}" title="Kick Player">✖</button>` : ''}
             `;
 
             if (canKick) {
@@ -1586,8 +1785,13 @@ function initLobby() {
                     e.stopPropagation();
                     playSound('sfx-click');
                     showConfirm("Remove Challenger", `Are you sure you want to kick ${p.name} from the playgroup?`, async () => {
-                        await remove(ref(db, `rooms/${currentRoom}/players/${id}`));
-                        showToast(`${p.name} was removed.`, false);
+                        try {
+                            const kickFn = httpsCallable(functions, 'hostKickPlayer');
+                            await kickFn({ roomId: currentRoom, targetId: id });
+                            showToast(`${p.name} was removed.`, false);
+                        } catch (err) {
+                            showToast("Failed to kick player: " + (err?.message || "Unknown error"), true);
+                        }
                     });
                 };
             }
@@ -1791,7 +1995,25 @@ document.getElementById('startDraftBtn').onclick = async () => {
         status: 'rolling'
     };
     localStorage.setItem('hostDefaultSettings', JSON.stringify(settingsPayload));
-    await set(ref(db, `webhooks/${currentRoom}/url`), webhookUrl || null);
+    if (webhookUrl) {
+        if (!/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+$/.test(webhookUrl)) {
+            showToast("Invalid Discord Webhook URL.", true);
+            btn.disabled = false;
+            btn.innerHTML = "Start Draft";
+            return;
+        }
+        try {
+            const setWebhookFn = httpsCallable(functions, 'hostSetWebhook');
+            await setWebhookFn({ roomId: currentRoom, url: webhookUrl });
+        } catch (whErr) {
+            console.warn("Webhook save warning:", whErr);
+        }
+    } else if (document.getElementById('settingDiscordWebhook')) {
+        try {
+            const setWebhookFn = httpsCallable(functions, 'hostSetWebhook');
+            await setWebhookFn({ roomId: currentRoom, url: null });
+        } catch (_) {}
+    }
     
     try {
         if (draftFormat !== 'independent') {
@@ -1856,13 +2078,32 @@ function initDashboard() {
     
     const dashRoomHeader = document.getElementById('dashRoomHeader');
     if (dashRoomHeader) {
-        dashRoomHeader.innerHTML = `Playgroup: <span id="dashRoomCode" style="color:var(--arcane);">${currentRoom}</span>`;
+        dashRoomHeader.innerHTML = `Playgroup: <span id="dashRoomCode" style="color:var(--arcane);">${escapeHtml(currentRoom)}</span>`;
         dashRoomHeader.title = "Click to copy invite link";
         dashRoomHeader.onclick = () => window.copyRoomCode();
         dashRoomHeader.style.cursor = 'pointer';
     } else {
         const dashCodeEl = document.getElementById('dashRoomCode');
         if (dashCodeEl) dashCodeEl.innerText = currentRoom;
+    }
+
+    const dashContainer = document.getElementById('dynamicDashboard');
+    if (dashContainer) {
+        delegateEvent(dashContainer, 'click', '[data-action]', (_event, target) => {
+            const action = target.dataset.action;
+            const pid = target.dataset.playerId;
+            if (action === 'play-click') return playSound('sfx-click');
+            if (action === 'ping-player' && pid) return window.pingPlayer(pid, target);
+            if (action === 'open-player-view') return window.openPlayerView();
+            if (action === 'refresh-my-price') return window.refreshMyDeckPrice();
+            if (action === 'test-player-deck' && pid) return window.testPlayerDeckInPlaytester(pid);
+            if (action === 'test-my-deck') return window.testMyDeckInPlaytester();
+            if (action === 'lock-my-price') return window.lockMyDeckPrice();
+            if (action === 'compare-my-deck') return window.compareMyDeckWithCollection();
+            if (action === 'upgrade-my-deck') return window.upgradeMyDeckWithCollection();
+            if (action === 'clear-player' && pid) return window.clearPlayer(pid);
+            if (action === 'kick-player' && pid) return window.kickPlayer(pid);
+        });
     }
 
     if(activeRoomListener) activeRoomListener();
@@ -1879,13 +2120,16 @@ function initDashboard() {
             return;
         }
 
+        const currentUid = auth.currentUser?.uid || null;
+        isHost = Boolean(currentUid && data.hostUid === currentUid);
+
         if(data.settings.status === 'waiting' && document.getElementById('view-dashboard').classList.contains('active')) {
             initLobby(); return;
         }
 
         if (dashRoomHeader && data.settings.draftFormat !== 'independent') {
             const dashCodeEl = document.getElementById('dashRoomCode');
-            if (dashCodeEl) dashCodeEl.innerHTML = `${currentRoom} <span style="font-size:1.2rem;" title="Lobby is locked during interactive drafts">🔒</span>`;
+            if (dashCodeEl) dashCodeEl.innerHTML = `${escapeHtml(currentRoom)} <span style="font-size:1.2rem;" title="Lobby is locked during interactive drafts">🔒</span>`;
             dashRoomHeader.title = "Lobby locked during interactive draft";
             dashRoomHeader.onclick = () => showToast("Lobby locked. New players cannot join mid-draft.", true);
             dashRoomHeader.style.cursor = 'not-allowed';
@@ -1948,7 +2192,7 @@ function initDashboard() {
 
             let calSyncHtml = `
                 <div class="calendar-sync-row">
-                    <a href="${buildGoogleCalendarUrl(meetup, currentRoom)}" target="_blank" rel="noopener noreferrer" class="cal-sync-btn cal-google" onclick="playSound('sfx-click')">📅 Google Calendar</a>
+                    <a id="gcalSyncLink" href="${escapeHtml(safeHttpUrl(buildGoogleCalendarUrl(meetup, currentRoom), '#'))}" target="_blank" rel="noopener noreferrer" class="cal-sync-btn cal-google">📅 Google Calendar</a>
                     <button type="button" class="cal-sync-btn cal-ics" id="downloadIcsBtn">📥 Apple / Outlook (.ics)</button>
                 </div>
             `;
@@ -1956,9 +2200,9 @@ function initDashboard() {
             battleInfoEl.innerHTML = `
                 <div class="battle-info">
                     <h3 style="color:var(--gold); font-family:Cinzel; margin:0 0 10px 0;">⚔️ BATTLE SCHEDULED ⚔️</h3>
-                    <div style="font-size:1.1rem; color:white; margin-bottom:5px;"><strong>${dateStr} @ ${timeStr}</strong></div>
-                    <div style="color:#ccc; margin-bottom:5px;">Format: <span style="color:var(--gold);">${sanitizeHTML(meetup.format)}</span></div>
-                    <div style="color:#ccc;">Prize: <span style="color:#2ecc71;">${sanitizeHTML(meetup.prize)}</span></div>
+                    <div style="font-size:1.1rem; color:white; margin-bottom:5px;"><strong>${escapeHtml(dateStr)} @ ${escapeHtml(timeStr)}</strong></div>
+                    <div style="color:#ccc; margin-bottom:5px;">Format: <span style="color:var(--gold);">${escapeHtml(meetup.format)}</span></div>
+                    <div style="color:#ccc;">Prize: <span style="color:#2ecc71;">${escapeHtml(meetup.prize)}</span></div>
                     ${calSyncHtml}
                     ${cantMakeItHtml}
                     <button id="toggleCantMakeItBtn" class="select-btn" style="margin-top: 15px; padding: 8px 15px; font-size: 0.9rem; background-color: ${isCantMakeIt ? '#444' : '#ff4444'}; border-color: ${isCantMakeIt ? '#666' : '#ff4444'};">
@@ -1967,6 +2211,7 @@ function initDashboard() {
                     ${hostControls}
                 </div>
             `;
+            document.getElementById('gcalSyncLink')?.addEventListener('click', () => playSound('sfx-click'));
             const icsBtn = document.getElementById('downloadIcsBtn');
             if (icsBtn) {
                 icsBtn.onclick = () => {
@@ -2053,7 +2298,37 @@ function initDashboard() {
         let dashboardHtml = "";
 
         const isBlind = data.settings.blindDraft === true;
-        const allLocked = Object.values(players).every(p => p.selected);
+        const isRevealed = data.settings.revealed === true;
+        const allLocked = isRevealed || (Object.values(players).length > 0 && Object.values(players).every(p => p.selected));
+        const hasAnyBlindLock = Object.values(players).some(p => p.blindLocked || p.selected);
+
+        let revealBtn = document.getElementById('revealBlindPicksBtn');
+        if (isHost && isBlind && !allLocked && hasAnyBlindLock && actionsDiv) {
+            if (!revealBtn) {
+                revealBtn = document.createElement('button');
+                revealBtn.id = 'revealBlindPicksBtn';
+                revealBtn.className = 'action-chip';
+                revealBtn.style.background = 'rgba(168, 85, 247, 0.2)';
+                revealBtn.style.borderColor = '#a855f7';
+                revealBtn.style.color = '#e9d5ff';
+                revealBtn.textContent = '🎭 Reveal Blind Picks';
+                revealBtn.onclick = async () => {
+                    playSound('sfx-choose');
+                    revealBtn.disabled = true;
+                    try {
+                        const revealFn = httpsCallable(functions, 'revealBlindPicks');
+                        await revealFn({ roomId: currentRoom });
+                        showToast("Blind Draft revealed!", false, 3000, true);
+                    } catch (err) {
+                        showToast("Failed to reveal blind picks: " + (err?.message || "Unknown error"), true);
+                        revealBtn.disabled = false;
+                    }
+                };
+                actionsDiv.insertBefore(revealBtn, actionsDiv.firstChild);
+            }
+        } else if (revealBtn) {
+            revealBtn.remove();
+        }
         const activeDraft = data.activeDraft;
         const history = data.history || {};
         const winCounts = {};
@@ -2093,8 +2368,9 @@ function initDashboard() {
 
         sortedIds.forEach(id => {
             const pData = players[id];
-            const safeName = sanitizeHTML(pData.name);
-            const safeSelected = pData.selected ? sanitizeHTML(pData.selected) : null;
+            const safeName = escapeHtml(pData.name);
+            const safeSelected = pData.selected ? escapeHtml(pData.selected) : null;
+            const hasPicked = Boolean(pData.selected || pData.blindLocked);
             
             let statusHtml = `<span class="status-badge status-waiting">Waiting...</span>`;
             if (pData.deck) {
@@ -2108,16 +2384,18 @@ function initDashboard() {
                 if (isLegal && isUnderBudget && isUnderBracket) {
                     statusHtml = `<span class="status-badge status-sealed" style="background:var(--gold); color:black; border-color:white; box-shadow:0 0 10px var(--gold);">Ready for Battle!</span>`;
                 } else if (!isUnderBracket && pData.deckBracket) {
-                    statusHtml = `<span class="status-badge" style="background:rgba(255, 68, 68, 0.2); color:#ff6666; border:1px solid #ff4444;">Over Power Bracket (${pData.deckBracket} > ${maxBracket})</span>`;
+                    statusHtml = `<span class="status-badge" style="background:rgba(255, 68, 68, 0.2); color:#ff6666; border:1px solid #ff4444;">Over Power Bracket (${Number(pData.deckBracket)} > ${maxBracket})</span>`;
                 } else {
                     statusHtml = `<span class="status-badge status-sealed">Deck Sealed</span>`;
                 }
             }
             else if (pData.selected) statusHtml = `<span class="status-badge status-chosen">Commander Chosen</span>`;
+            else if (pData.blindLocked) statusHtml = `<span class="status-badge status-chosen">🔒 Blind Pick Locked</span>`;
             else if (activeDraft) statusHtml = `<span class="status-badge status-drafting">Drafting...</span>`;
             else if (pData.generated) statusHtml = `<span class="status-badge status-drafting">Drafting...</span>`;
 
-            let avatarImg = pData.avatar ? `<img src="${sanitizeHTML(pData.avatar)}" style="width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--gold); object-fit: cover;">` : '';
+            const safeAvatarUrl = safeHttpUrl(pData.avatar, '');
+            let avatarImg = safeAvatarUrl ? `<img src="${escapeHtml(safeAvatarUrl)}" style="width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--gold); object-fit: cover;">` : '';
             let hostIcon = pData.isHost ? `<span title="Host" style="margin-left:6px; font-size:1.1rem;">👑</span>` : '';
             let trophies = winCounts[id] ? `<span title="${winCounts[id]} Wins" style="margin-left:4px; font-size:1rem;">${'🏆'.repeat(winCounts[id])}</span>` : '';
             let guestTag = pData.uid ? '' : `<span style="color:#888; font-size:0.75rem; font-family:'Segoe UI'; font-weight:normal; margin-left:6px;">(Guest)</span>`;
@@ -2146,32 +2424,33 @@ function initDashboard() {
                     const hasBeenPingedToday = data.pings && data.pings[id] && data.pings[id][today];
                     
                     if (!hasBeenPingedToday) {
-                        html += `<button class="auth-sm-btn ping-btn" style="position:absolute; top:12px; right:12px; color:var(--gold); border-color:var(--gold); padding: 2px 6px; font-size: 1rem; background: rgba(0,0,0,0.5); z-index:10;" onclick="window.pingPlayer('${id}')" title="Ping to hurry up!">🔔</button>`;
+                        html += `<button type="button" class="auth-sm-btn ping-btn" style="position:absolute; top:12px; right:12px; color:var(--gold); border-color:var(--gold); padding: 2px 6px; font-size: 1rem; background: rgba(0,0,0,0.5); z-index:10;" data-action="ping-player" data-player-id="${escapeHtml(id)}" title="Ping to hurry up!">🔔</button>`;
                     }
                 }
             }
 
-            if (id === currentPlayerId && !safeSelected) {
+            if (id === currentPlayerId && !hasPicked) {
                 let btnText = "Begin Rolling";
                 if (activeDraft) btnText = "Enter Draft";
                 else if (pData.generated) btnText = "Resume Rolling";
-                draftInfoHtml += `<br><button class="select-btn" style="margin-top: 10px; margin-bottom: 5px; width: 100%; font-size: 0.9rem;" onclick="window.openPlayerView()">${btnText}</button>`;
+                draftInfoHtml += `<br><button type="button" class="select-btn" style="margin-top: 10px; margin-bottom: 5px; width: 100%; font-size: 0.9rem;" data-action="open-player-view">${btnText}</button>`;
             }
 
-            if (safeSelected) {
-                const hideInfo = isBlind && !allLocked && id !== currentPlayerId;
+            if (hasPicked) {
+                const hideInfo = (isBlind && !allLocked && id !== currentPlayerId) || !safeSelected;
 
                 if (hideInfo) {
-                    draftInfoHtml += `<p style="margin: 15px 0 5px 0; font-family:'Cinzel'; color:#aaa;"><strong>???</strong></p>`;
-                    draftInfoHtml += `<div class="skeleton-wrapper"><img src="card_back.webp" class="commander-img" loading="lazy" style="filter: brightness(0.7);" onload="this.parentElement.classList.add('loaded')"></div>`;
+                    draftInfoHtml += `<p style="margin: 15px 0 5px 0; font-family:'Cinzel'; color:#aaa;"><strong>${id === currentPlayerId ? '🔒 Locked (Blind Draft)' : '???'}</strong></p>`;
+                    draftInfoHtml += `<div class="skeleton-wrapper"><img src="card_back.webp" class="commander-img" loading="lazy" style="filter: brightness(0.7);"></div>`;
                 } else {
                     draftInfoHtml += `<p style="margin: 15px 0 5px 0; font-family:'Cinzel'; color:white;"><strong>${safeSelected}</strong></p>`;
-                    if (pData.display_rank) draftInfoHtml += `<p style="margin: 0 0 10px 0; font-size: 0.9rem; color: #d4af37; font-weight:bold;">EDHREC Rank: #${pData.display_rank}</p>`;
+                    if (pData.display_rank) draftInfoHtml += `<p style="margin: 0 0 10px 0; font-size: 0.9rem; color: #d4af37; font-weight:bold;">EDHREC Rank: #${Number(pData.display_rank)}</p>`;
                     
-                    const edhrecSlug = safeSelected.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-                    const edhrecLink = `https://edhrec.com/commanders/${edhrecSlug}`;
+                    const edhrecSlug = String(pData.selected || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+                    const edhrecLink = safeHttpUrl(`https://edhrec.com/commanders/${edhrecSlug}`, 'https://edhrec.com');
+                    const safeCmdrImg = safeHttpUrl(pData.image, 'card_back.webp', { allowRelative: true });
                     
-                    draftInfoHtml += `<a href="${edhrecLink}" target="_blank" onclick="playSound('sfx-click')" title="View on EDHREC"><div class="skeleton-wrapper"><img src="${sanitizeHTML(pData.image)}" class="commander-img" loading="lazy" onload="this.parentElement.classList.add('loaded')"></div></a>`;
+                    draftInfoHtml += `<a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" data-action="play-click" title="View on EDHREC"><div class="skeleton-wrapper"><img src="${escapeHtml(safeCmdrImg)}" class="commander-img" loading="lazy"></div></a>`;
                 }
             }
             draftInfoHtml += `</div>`;
@@ -2180,7 +2459,7 @@ function initDashboard() {
             // --- ARMORY TAB CONTENT ---
             let armoryInfoHtml = `<div class="card-armory-info">`;
             
-            if (safeSelected && !pData.deck) {
+            if (hasPicked && !pData.deck) {
                 armoryInfoHtml += `<div style="background: rgba(0,0,0,0.5); border: 1px dashed #444; border-radius: 6px; padding: 15px; margin-top: 15px;">
                     <p style="margin: 0; font-size: 0.9rem; color: #aaa; text-align: center;">Brewing in progress...</p>
                 </div>`;
@@ -2215,7 +2494,7 @@ function initDashboard() {
                             saltHtml = `<p style="margin: 5px 0 0 0; font-size: 0.85rem; color: #ccc;">🧂 Salt Score: ${Number(pData.deckSalt).toFixed(2)}</p>`;
                         }
                     } else if (id === currentPlayerId) {
-                        saltHtml = `<p style="margin: 5px 0 0 0; font-size: 0.85rem; color: #aaa;">🧂 Salt Score: <span style="cursor:pointer; color:#d4af37; text-decoration:underline;" onclick="window.refreshMyDeckPrice()">Refresh to calculate</span></p>`;
+                        saltHtml = `<p style="margin: 5px 0 0 0; font-size: 0.85rem; color: #aaa;">🧂 Salt Score: <span style="cursor:pointer; color:#d4af37; text-decoration:underline;" data-action="refresh-my-price">Refresh to calculate</span></p>`;
                     } else {
                         saltHtml = `<p style="margin: 5px 0 0 0; font-size: 0.85rem; color: #aaa;">🧂 Salt Score: N/A (Needs refresh)</p>`;
                     }
@@ -2223,7 +2502,7 @@ function initDashboard() {
                     if (pData.deckBracket !== undefined && pData.deckBracket !== null) {
                         const isOverB = maxBracket > 0 && pData.deckBracket > maxBracket;
                         const bracketColor = isOverB ? "#ff4444" : "var(--gold)";
-                        saltHtml += `<p style="margin: 2px 0 0 0; font-size: 0.85rem; color: ${bracketColor}; font-weight: 600;">Power Bracket: ${pData.deckBracket} ${maxBracket > 0 ? `(Limit: ${maxBracket})` : ''}</p>`;
+                        saltHtml += `<p style="margin: 2px 0 0 0; font-size: 0.85rem; color: ${bracketColor}; font-weight: 600;">Power Bracket: ${Number(pData.deckBracket)} ${maxBracket > 0 ? `(Limit: ${maxBracket})` : ''}</p>`;
                         if (isOverB) {
                             saltHtml += `<p style="margin: 2px 0 0 0; font-size: 0.82rem; font-weight:bold; color: #ff6666;">❌ Over Power Bracket Limit</p>`;
                         }
@@ -2256,25 +2535,31 @@ function initDashboard() {
                 if (hideInfo) {
                     armoryInfoHtml += `<p style="margin: 10px 0 0 0; font-size: 0.82rem; color: #888; font-style: italic;">🔒 Deck URL Hidden (Blind Draft)</p>`;
                 } else {
+                    const safeDeckHref = safeHttpUrl(pData.deck, '');
                     armoryInfoHtml += `<div style="display:flex; align-items:center; justify-content:center; gap:10px; margin-top:8px;">`;
-                    armoryInfoHtml += `<a href="${sanitizeHTML(pData.deck)}" target="_blank" style="font-size: 0.85rem; color:#d4af37;" onclick="playSound('sfx-click')">View Deck ↗</a>`;
+                    if (safeDeckHref) {
+                        armoryInfoHtml += `<a href="${escapeHtml(safeDeckHref)}" target="_blank" rel="noopener noreferrer" style="font-size: 0.85rem; color:#d4af37;" data-action="play-click">View Deck ↗</a>`;
+                    } else {
+                        armoryInfoHtml += `<span style="font-size: 0.85rem; color:#888;">Invalid Deck URL</span>`;
+                    }
                     armoryInfoHtml += `<span class="desktop-only-playtester" style="color:#555;">•</span>`;
-                    armoryInfoHtml += `<a href="javascript:void(0)" class="desktop-only-playtester" onclick="window.testPlayerDeckInPlaytester('${id}')" style="font-size: 0.85rem; color:#34d399; font-weight:600; text-decoration:none;" title="Launch this deck in the AI Arena">⚔️ Test Deck ↗</a>`;
+                    armoryInfoHtml += `<button type="button" class="desktop-only-playtester" data-action="test-player-deck" data-player-id="${escapeHtml(id)}" style="background:none; border:none; padding:0; cursor:pointer; font-size: 0.85rem; color:#34d399; font-weight:600; text-decoration:none;" title="Launch this deck in the AI Arena">⚔️ Test Deck ↗</button>`;
                     armoryInfoHtml += `</div>`;
                 }
             }
             
-            if (id === currentPlayerId && safeSelected) {
+            if (id === currentPlayerId && hasPicked) {
                 armoryInfoHtml += `<div style="margin-top: 15px; display: flex; flex-direction: column; gap: 8px;">`;
-                armoryInfoHtml += `<button class="select-btn" style="width: 100%; font-size: 0.9rem;" onclick="window.openPlayerView()">Update Link</button>`;
+                armoryInfoHtml += `<button type="button" class="select-btn" style="width: 100%; font-size: 0.9rem;" data-action="open-player-view">Update Link</button>`;
                 if (pData.deck) {
-                    armoryInfoHtml += `<button class="select-btn desktop-only-playtester" style="width: 100%; font-size: 0.88rem; background: linear-gradient(135deg, #10b981, #059669); border-color: rgba(16,185,129,0.5); font-weight: 700; box-shadow: 0 4px 15px rgba(16,185,129,0.25);" onclick="window.testMyDeckInPlaytester()">⚔️ Test Deck in AI Arena</button>`;
-                    armoryInfoHtml += `<button class="select-btn" style="width: 100%; font-size: 0.9rem; background-color: #4a4a5e; border-color: #696982;" onclick="window.refreshMyDeckPrice()">Refresh Price</button>`;
-                    armoryInfoHtml += `<button class="select-btn" style="width: 100%; font-size: 0.9rem; background-color: #6a4a4a; border-color: #826969;" onclick="window.lockMyDeckPrice()">Lock In Price</button>`;
-                    armoryInfoHtml += `<button class="select-btn" style="width: 100%; font-size: 0.85rem; background: linear-gradient(135deg, #0284c7, #0ea5e9); border-color: rgba(56,189,248,0.4);" onclick="window.compareMyDeckWithCollection()">🔄 Compare to My Collection</button>`;
-                    armoryInfoHtml += `<button class="select-btn" style="width: 100%; font-size: 0.85rem; background: linear-gradient(135deg, #8b5cf6, #a855f7); border-color: rgba(168,85,247,0.4);" onclick="window.upgradeMyDeckWithCollection()">🧠 AI Upgrades from Collection</button>`;
+                    armoryInfoHtml += `<button type="button" class="select-btn desktop-only-playtester" style="width: 100%; font-size: 0.88rem; background: linear-gradient(135deg, #10b981, #059669); border-color: rgba(16,185,129,0.5); font-weight: 700; box-shadow: 0 4px 15px rgba(16,185,129,0.25);" data-action="test-my-deck">⚔️ Test Deck in AI Arena</button>`;
+                    armoryInfoHtml += `<button type="button" class="select-btn" style="width: 100%; font-size: 0.9rem; background-color: #4a4a5e; border-color: #696982;" data-action="refresh-my-price">Refresh Price</button>`;
+                    armoryInfoHtml += `<button type="button" class="select-btn" style="width: 100%; font-size: 0.9rem; background-color: #6a4a4a; border-color: #826969;" data-action="lock-my-price">Lock In Price</button>`;
+                    armoryInfoHtml += `<button type="button" class="select-btn" style="width: 100%; font-size: 0.85rem; background: linear-gradient(135deg, #0284c7, #0ea5e9); border-color: rgba(56,189,248,0.4);" data-action="compare-my-deck">🔄 Compare to My Collection</button>`;
+                    armoryInfoHtml += `<button type="button" class="select-btn" style="width: 100%; font-size: 0.85rem; background: linear-gradient(135deg, #8b5cf6, #a855f7); border-color: rgba(168,85,247,0.4);" data-action="upgrade-my-deck">🧠 AI Upgrades from Collection</button>`;
                 } else {
-                    armoryInfoHtml += `<button class="select-btn desktop-only-playtester" style="width: 100%; font-size: 0.85rem; background: rgba(16,185,129,0.15); border: 1px dashed #10b981; color: #34d399;" onclick="window.testMyDeckInPlaytester()">⚔️ Test ${sanitizeHTML(safeSelected)} vs Bot</button>`;
+                    const testLabel = safeSelected ? `⚔️ Test ${safeSelected} vs Bot` : `⚔️ Test Deck vs Bot`;
+                    armoryInfoHtml += `<button type="button" class="select-btn desktop-only-playtester" style="width: 100%; font-size: 0.85rem; background: rgba(16,185,129,0.15); border: 1px dashed #10b981; color: #34d399;" data-action="test-my-deck">${testLabel}</button>`;
                 }
                 armoryInfoHtml += `</div>`;
             }
@@ -2283,9 +2568,9 @@ function initDashboard() {
 
             if (isHost) {
                 html += `<div style="margin-top:15px; border-top:1px solid rgba(212,175,55,0.2); padding-top:15px; display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">`;
-                html += `<button class="host-action-btn clear" onclick="window.clearPlayer('${id}')">Wipe</button>`;
+                html += `<button type="button" class="host-action-btn clear" data-action="clear-player" data-player-id="${escapeHtml(id)}">Wipe</button>`;
                 if (id !== currentPlayerId) {
-                    html += `<button class="host-action-btn kick" onclick="window.kickPlayer('${id}')">Kick</button>`;
+                    html += `<button type="button" class="host-action-btn kick" data-action="kick-player" data-player-id="${escapeHtml(id)}">Kick</button>`;
                 }
                 html += `</div>`;
             }
@@ -2293,6 +2578,10 @@ function initDashboard() {
             html += `</div>`; dashboardHtml += html;
         });
         dash.innerHTML = dashboardHtml;
+        dash.querySelectorAll('.skeleton-wrapper img').forEach((img) => {
+            if (img.complete) img.parentElement?.classList.add('loaded');
+            else img.addEventListener('load', () => img.parentElement?.classList.add('loaded'), { once: true });
+        });
         attachScrollListener('dynamicDashboard', 'dash-scroll-left', 'dash-scroll-right');
     });
 }
@@ -2397,8 +2686,8 @@ window.isExplicitSignOut = false;
 initAdminModule(utils);
 initHubModule(utils, state, { initDashboard, initLobby });
 initCalendarModule(utils, state);
-import('./deck-builder-view.js?v=12.2').then(module => module.initDeckBuilderModule(utils, state));
-import('./command-center-extras.js?v=12.2').then(module => module.initCommandCenterExtras(utils, state));
+import('./deck-builder-view.js?v=12.3').then(module => module.initDeckBuilderModule(utils, state));
+import('./command-center-extras.js?v=12.3').then(module => module.initCommandCenterExtras(utils, state));
 initAuthModule(utils, state);
 initProfileModule(utils, state);
 initDeckActionsModule(utils, state);

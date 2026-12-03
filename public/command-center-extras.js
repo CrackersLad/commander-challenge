@@ -6,6 +6,8 @@
 // 4. Landing Hub Quick Category Filter
 // ============================================================================
 
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.3';
+
 let utilsRef = null;
 let stateRef = null;
 
@@ -258,10 +260,10 @@ async function renderCommandPaletteResults(rawQuery) {
             const idx = cmdPaletteItems.length;
             cmdPaletteItems.push({ type: 'tool', tool });
             html += `
-                <div class="cmd-palette-item ${idx === 0 ? 'active' : ''}" data-cmd-idx="${idx}" onclick="window._triggerCmdPaletteItem(${idx})">
+                <div class="cmd-palette-item ${idx === 0 ? 'active' : ''}" data-cmd-idx="${idx}">
                     <div style="flex:1; min-width:0;">
-                        <div style="font-weight:700; color:#f8fafc; font-size:0.92rem;">${tool.title}</div>
-                        <div style="font-size:0.76rem; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${tool.subtitle}</div>
+                        <div style="font-weight:700; color:#f8fafc; font-size:0.92rem;">${escapeHtml(tool.title)}</div>
+                        <div style="font-size:0.76rem; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(tool.subtitle)}</div>
                     </div>
                     <span style="font-size:0.72rem; color:var(--gold); background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.3); padding:3px 8px; border-radius:6px; font-weight:700;">Open ↵</span>
                 </div>
@@ -270,7 +272,7 @@ async function renderCommandPaletteResults(rawQuery) {
     }
 
     if (q.length >= 2) {
-        html += `<div id="cmdPaletteCardSection"><div class="cmd-palette-section-label">🔍 Searching Scryfall Cards for "${ rawQuery.replace(/[<>&"']/g, '') }"...</div></div>`;
+        html += `<div id="cmdPaletteCardSection"><div class="cmd-palette-section-label">🔍 Searching Scryfall Cards for "${escapeHtml(rawQuery)}"...</div></div>`;
     }
 
     if (!html) {
@@ -278,6 +280,16 @@ async function renderCommandPaletteResults(rawQuery) {
     }
 
     container.innerHTML = html;
+
+    delegateEvent(container, 'click', '[data-cmd-action]', (e, btn) => {
+        e.stopPropagation();
+        window._cmdCardAction(btn.dataset.cmdCard, btn.dataset.cmdAction);
+    });
+    delegateEvent(container, 'click', '.cmd-palette-item', (e, el) => {
+        if (e.target && e.target.closest && e.target.closest('[data-cmd-action]')) return;
+        const idx = parseInt(el.dataset.cmdIdx, 10);
+        if (!Number.isNaN(idx)) window._triggerCmdPaletteItem(idx);
+    });
 
     if (cmdPaletteSearchTimeout) clearTimeout(cmdPaletteSearchTimeout);
     if (q.length >= 2) {
@@ -291,7 +303,7 @@ async function renderCommandPaletteResults(rawQuery) {
                 if (!cardSec) return;
 
                 if (cardNames.length === 0) {
-                    cardSec.innerHTML = `<div class="cmd-palette-section-label">🃏 Cards</div><div style="padding:12px 16px; color:#64748b; font-size:0.82rem;">No Scryfall cards found matching "${rawQuery.replace(/[<>&"']/g, '')}".</div>`;
+                    cardSec.innerHTML = `<div class="cmd-palette-section-label">🃏 Cards</div><div style="padding:12px 16px; color:#64748b; font-size:0.82rem;">No Scryfall cards found matching "${escapeHtml(rawQuery)}".</div>`;
                     return;
                 }
 
@@ -299,21 +311,21 @@ async function renderCommandPaletteResults(rawQuery) {
                 cardNames.forEach(name => {
                     const idx = cmdPaletteItems.length;
                     cmdPaletteItems.push({ type: 'card', name });
-                    const safeName = name.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                    const safeAttr = escapeHtml(name);
                     cardHtml += `
-                        <div class="cmd-palette-item ${idx === 0 ? 'active' : ''}" data-cmd-idx="${idx}" onclick="window._triggerCmdPaletteItem(${idx})">
+                        <div class="cmd-palette-item ${idx === 0 ? 'active' : ''}" data-cmd-idx="${idx}">
                             <div style="flex:1; min-width:0; display:flex; align-items:center; gap:10px;">
                                 <span style="font-size:1.05rem;">🃏</span>
                                 <div>
-                                    <div style="font-weight:700; color:#e2e8f0; font-size:0.9rem;">${name}</div>
+                                    <div style="font-weight:700; color:#e2e8f0; font-size:0.9rem;">${safeAttr}</div>
                                     <div style="font-size:0.72rem; color:#64748b;">Inspect 3D • Rulings • Printings • Legality</div>
                                 </div>
                             </div>
-                            <div style="display:flex; gap:6px; flex-wrap:wrap;" onclick="event.stopPropagation();">
-                                <button class="cmd-quick-action-btn" style="background:rgba(56,189,248,0.15); color:#38bdf8; border-color:rgba(56,189,248,0.35);" onclick="window._cmdCardAction('${safeName}', 'inspect')" title="Open in 3D Card Inspector">🔍 3D Inspect</button>
-                                <button class="cmd-quick-action-btn" style="background:rgba(212,175,55,0.15); color:var(--gold); border-color:rgba(212,175,55,0.4);" onclick="window._cmdCardAction('${safeName}', 'builder')" title="Add to Native Deck Builder">🛠️ + Builder</button>
-                                <button class="cmd-quick-action-btn" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.35);" onclick="window._cmdCardAction('${safeName}', 'have')" title="Add to Trade Binder (Have)">🟢 + Have</button>
-                                <button class="cmd-quick-action-btn" style="background:rgba(168,85,247,0.15); color:#c084fc; border-color:rgba(168,85,247,0.35);" onclick="window._cmdCardAction('${safeName}', 'proxy')" title="Print Proxy">🖨️ Proxy</button>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <button type="button" class="cmd-quick-action-btn" style="background:rgba(56,189,248,0.15); color:#38bdf8; border-color:rgba(56,189,248,0.35);" data-cmd-card="${safeAttr}" data-cmd-action="inspect" title="Open in 3D Card Inspector">🔍 3D Inspect</button>
+                                <button type="button" class="cmd-quick-action-btn" style="background:rgba(212,175,55,0.15); color:var(--gold); border-color:rgba(212,175,55,0.4);" data-cmd-card="${safeAttr}" data-cmd-action="builder" title="Add to Native Deck Builder">🛠️ + Builder</button>
+                                <button type="button" class="cmd-quick-action-btn" style="background:rgba(16,185,129,0.15); color:#34d399; border-color:rgba(16,185,129,0.35);" data-cmd-card="${safeAttr}" data-cmd-action="have" title="Add to Trade Binder (Have)">🟢 + Have</button>
+                                <button type="button" class="cmd-quick-action-btn" style="background:rgba(168,85,247,0.15); color:#c084fc; border-color:rgba(168,85,247,0.35);" data-cmd-card="${safeAttr}" data-cmd-action="proxy" title="Print Proxy">🖨️ Proxy</button>
                             </div>
                         </div>
                     `;
@@ -467,50 +479,50 @@ function renderTabletopTracker() {
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
                     <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:0;">
                         <span style="width:10px; height:10px; border-radius:50%; background:${accent}; display:inline-block; flex-shrink:0;"></span>
-                        <input type="text" value="${(seat.name || '').replace(/"/g, '&quot;')}" onchange="window._ttUpdateName(${idx}, this.value)" style="background:transparent; border:none; border-bottom:1px dashed rgba(255,255,255,0.18); color:#fff; font-weight:800; font-size:1rem; width:100%; padding:2px 4px;" title="Click to edit player name">
+                        <input type="text" value="${escapeHtml(seat.name || '')}" data-tt-input="name" data-tt-seat="${idx}" style="background:transparent; border:none; border-bottom:1px dashed rgba(255,255,255,0.18); color:#fff; font-weight:800; font-size:1rem; width:100%; padding:2px 4px;" title="Click to edit player name">
                     </div>
                     <div style="display:flex; gap:4px; align-items:center;">
-                        <button class="tt-badge-btn ${isMonarch ? 'active-gold' : ''}" onclick="window._ttToggleBadge('monarch', ${idx})" title="Toggle The Monarch">👑</button>
-                        <button class="tt-badge-btn ${isInitiative ? 'active-cyan' : ''}" onclick="window._ttToggleBadge('initiative', ${idx})" title="Toggle The Initiative">🔦</button>
-                        ${hasActiveRoom ? `<button class="tt-badge-btn" style="background:rgba(212,175,55,0.2); border-color:var(--gold); color:var(--gold); font-size:0.72rem; padding:3px 7px;" onclick="window._ttCrownLobbyWinner(${idx})" title="Crown Victor in Challenge Lobby">🏆 Win</button>` : ''}
+                        <button type="button" class="tt-badge-btn ${isMonarch ? 'active-gold' : ''}" data-tt-action="badge" data-tt-badge="monarch" data-tt-seat="${idx}" title="Toggle The Monarch">👑</button>
+                        <button type="button" class="tt-badge-btn ${isInitiative ? 'active-cyan' : ''}" data-tt-action="badge" data-tt-badge="initiative" data-tt-seat="${idx}" title="Toggle The Initiative">🔦</button>
+                        ${hasActiveRoom ? `<button type="button" class="tt-badge-btn" style="background:rgba(212,175,55,0.2); border-color:var(--gold); color:var(--gold); font-size:0.72rem; padding:3px 7px;" data-tt-action="crown" data-tt-seat="${idx}" title="Crown Victor in Challenge Lobby">🏆 Win</button>` : ''}
                     </div>
                 </div>
 
                 <div style="margin-bottom:10px;">
-                    <input type="text" placeholder="Commander Name (optional)..." value="${(seat.commander || '').replace(/"/g, '&quot;')}" onchange="window._ttUpdateCommander(${idx}, this.value)" style="background:rgba(0,0,0,0.25); border:1px solid rgba(255,255,255,0.08); border-radius:6px; color:#94a3b8; font-size:0.76rem; width:100%; padding:4px 8px;">
+                    <input type="text" placeholder="Commander Name (optional)..." value="${escapeHtml(seat.commander || '')}" data-tt-input="commander" data-tt-seat="${idx}" style="background:rgba(0,0,0,0.25); border:1px solid rgba(255,255,255,0.08); border-radius:6px; color:#94a3b8; font-size:0.76rem; width:100%; padding:4px 8px;">
                 </div>
 
                 <!-- Main Life Total Display & Controls -->
                 <div class="tt-life-row">
                     <div class="tt-life-btn-col">
-                        <button class="tt-life-btn minus" onclick="window._ttChangeLife(${idx}, -1)">-1</button>
-                        <button class="tt-life-btn minus-big" onclick="window._ttChangeLife(${idx}, -5)">-5</button>
+                        <button type="button" class="tt-life-btn minus" data-tt-action="life" data-tt-seat="${idx}" data-tt-delta="-1">-1</button>
+                        <button type="button" class="tt-life-btn minus-big" data-tt-action="life" data-tt-seat="${idx}" data-tt-delta="-5">-5</button>
                     </div>
                     <div class="tt-life-number-wrap">
-                        <div class="tt-life-number" style="color:${seat.life <= 10 ? '#f87171' : '#f8fafc'};">${seat.life}</div>
+                        <div class="tt-life-number" style="color:${seat.life <= 10 ? '#f87171' : '#f8fafc'};">${Number(seat.life) || 0}</div>
                         <div style="font-size:0.68rem; text-transform:uppercase; letter-spacing:1px; color:#94a3b8;">
                             ${isDead ? '<span style="color:#ef4444; font-weight:800;">💀 ELIMINATED</span>' : '❤️ Life Total'}
                         </div>
                     </div>
                     <div class="tt-life-btn-col">
-                        <button class="tt-life-btn plus" onclick="window._ttChangeLife(${idx}, 1)">+1</button>
-                        <button class="tt-life-btn plus-big" onclick="window._ttChangeLife(${idx}, 5)">+5</button>
+                        <button type="button" class="tt-life-btn plus" data-tt-action="life" data-tt-seat="${idx}" data-tt-delta="1">+1</button>
+                        <button type="button" class="tt-life-btn plus-big" data-tt-action="life" data-tt-seat="${idx}" data-tt-delta="5">+5</button>
                     </div>
                 </div>
 
                 <!-- Secondary Counters: Commander Tax, Poison, Energy -->
                 <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-top:10px;">
-                    <div class="tt-mini-counter" onclick="window._ttChangeCounter(${idx}, 'tax', 2)" oncontextmenu="event.preventDefault(); window._ttChangeCounter(${idx}, 'tax', -2);" title="Left-click: +2 Mana Tax | Right-click: -2">
+                    <div class="tt-mini-counter" data-tt-action="counter" data-tt-seat="${idx}" data-tt-key="tax" data-tt-delta="2" data-tt-rdelta="-2" title="Left-click: +2 Mana Tax | Right-click: -2">
                         <span style="font-size:0.68rem; color:#94a3b8;">🏰 Cmdr Tax</span>
-                        <strong style="color:#fbbf24; font-size:0.92rem;">+${seat.tax}</strong>
+                        <strong style="color:#fbbf24; font-size:0.92rem;">+${Number(seat.tax) || 0}</strong>
                     </div>
-                    <div class="tt-mini-counter" onclick="window._ttChangeCounter(${idx}, 'poison', 1)" oncontextmenu="event.preventDefault(); window._ttChangeCounter(${idx}, 'poison', -1);" title="Left-click: +1 Poison | Right-click: -1 (10 = Lethal)">
+                    <div class="tt-mini-counter" data-tt-action="counter" data-tt-seat="${idx}" data-tt-key="poison" data-tt-delta="1" data-tt-rdelta="-1" title="Left-click: +1 Poison | Right-click: -1 (10 = Lethal)">
                         <span style="font-size:0.68rem; color:#94a3b8;">☠️ Poison</span>
-                        <strong style="color:${seat.poison >= 10 ? '#ef4444' : '#34d399'}; font-size:0.92rem;">${seat.poison}/10</strong>
+                        <strong style="color:${seat.poison >= 10 ? '#ef4444' : '#34d399'}; font-size:0.92rem;">${Number(seat.poison) || 0}/10</strong>
                     </div>
-                    <div class="tt-mini-counter" onclick="window._ttChangeCounter(${idx}, 'energy', 1)" oncontextmenu="event.preventDefault(); window._ttChangeCounter(${idx}, 'energy', -1);" title="Left-click: +1 Energy/Exp | Right-click: -1">
+                    <div class="tt-mini-counter" data-tt-action="counter" data-tt-seat="${idx}" data-tt-key="energy" data-tt-delta="1" data-tt-rdelta="-1" title="Left-click: +1 Energy/Exp | Right-click: -1">
                         <span style="font-size:0.68rem; color:#94a3b8;">⚡ Energy</span>
-                        <strong style="color:#38bdf8; font-size:0.92rem;">${seat.energy}</strong>
+                        <strong style="color:#38bdf8; font-size:0.92rem;">${Number(seat.energy) || 0}</strong>
                     </div>
                 </div>
 
@@ -525,14 +537,14 @@ function renderTabletopTracker() {
                             const dmg = (seat.cmdrDmg && seat.cmdrDmg[oppIdx]) || 0;
                             const oppAccent = seatColors[oppIdx % seatColors.length];
                             const lethal = dmg >= 21;
+                            const oppName = opp.name || `P${oppIdx + 1}`;
                             return `
-                                <button class="tt-cmdr-dmg-pill ${lethal ? 'lethal' : ''}"
+                                <button type="button" class="tt-cmdr-dmg-pill ${lethal ? 'lethal' : ''}"
                                         style="border-color:${lethal ? '#ef4444' : 'rgba(255,255,255,0.12)'};"
-                                        onclick="window._ttChangeCmdrDmg(${idx}, ${oppIdx}, 1)"
-                                        oncontextmenu="event.preventDefault(); window._ttChangeCmdrDmg(${idx}, ${oppIdx}, -1);"
-                                        title="Commander damage from ${opp.name} (Auto-adjusts Life)">
-                                    <span style="font-size:0.63rem; color:${oppAccent}; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%;">${(opp.name || `P${oppIdx + 1}`).substring(0, 7)}</span>
-                                    <strong style="font-size:0.88rem; color:${lethal ? '#ef4444' : '#f8fafc'};">${dmg}</strong>
+                                        data-tt-action="cmdrdmg" data-tt-seat="${idx}" data-tt-opp="${oppIdx}" data-tt-delta="1" data-tt-rdelta="-1"
+                                        title="Commander damage from ${escapeHtml(oppName)} (Auto-adjusts Life)">
+                                    <span style="font-size:0.63rem; color:${oppAccent}; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%;">${escapeHtml(oppName.substring(0, 7))}</span>
+                                    <strong style="font-size:0.88rem; color:${lethal ? '#ef4444' : '#f8fafc'};">${Number(dmg) || 0}</strong>
                                 </button>
                             `;
                         }).join('')}
@@ -541,6 +553,29 @@ function renderTabletopTracker() {
             </div>
         `;
     }).join('');
+
+    delegateEvent(grid, 'change', '[data-tt-input]', (_, el) => {
+        const seatIdx = parseInt(el.dataset.ttSeat, 10);
+        if (el.dataset.ttInput === 'name') window._ttUpdateName(seatIdx, el.value);
+        else if (el.dataset.ttInput === 'commander') window._ttUpdateCommander(seatIdx, el.value);
+    });
+    delegateEvent(grid, 'click', '[data-tt-action]', (_, el) => {
+        const seatIdx = parseInt(el.dataset.ttSeat, 10);
+        const action = el.dataset.ttAction;
+        if (action === 'badge') window._ttToggleBadge(el.dataset.ttBadge, seatIdx);
+        else if (action === 'crown') window._ttCrownLobbyWinner(seatIdx);
+        else if (action === 'life') window._ttChangeLife(seatIdx, parseInt(el.dataset.ttDelta, 10));
+        else if (action === 'counter') window._ttChangeCounter(seatIdx, el.dataset.ttKey, parseInt(el.dataset.ttDelta, 10));
+        else if (action === 'cmdrdmg') window._ttChangeCmdrDmg(seatIdx, parseInt(el.dataset.ttOpp, 10), parseInt(el.dataset.ttDelta, 10));
+    });
+    delegateEvent(grid, 'contextmenu', '[data-tt-rdelta]', (e, el) => {
+        e.preventDefault();
+        const seatIdx = parseInt(el.dataset.ttSeat, 10);
+        const action = el.dataset.ttAction;
+        const rdelta = parseInt(el.dataset.ttRdelta, 10);
+        if (action === 'counter') window._ttChangeCounter(seatIdx, el.dataset.ttKey, rdelta);
+        else if (action === 'cmdrdmg') window._ttChangeCmdrDmg(seatIdx, parseInt(el.dataset.ttOpp, 10), rdelta);
+    });
 }
 
 window._ttChangeLife = (seatIdx, delta) => {
@@ -831,10 +866,13 @@ function renderProxySheetPreview() {
                 <div class="proxy-3x3-grid">
                     ${slice.map((c, localIdx) => {
                         const globalIdx = p * 9 + localIdx;
+                        const safeImg = c.imageUrl === 'card_back.webp'
+                            ? 'card_back.webp'
+                            : safeHttpUrl(c.imageUrl, 'card_back.webp', { allowRelative: true });
                         return `
                             <div class="proxy-card-cell">
-                                <img src="${c.imageUrl}" alt="${(c.name || '').replace(/"/g, '&quot;')}" loading="lazy">
-                                <button class="proxy-remove-btn no-print" onclick="window._removeProxyCardAt(${globalIdx})" title="Remove this copy">✕</button>
+                                <img src="${escapeHtml(safeImg)}" alt="${escapeHtml(c.name || '')}" loading="lazy">
+                                <button type="button" class="proxy-remove-btn no-print" data-proxy-remove="${globalIdx}" title="Remove this copy">✕</button>
                             </div>
                         `;
                     }).join('')}
@@ -843,6 +881,11 @@ function renderProxySheetPreview() {
         `;
     }
     container.innerHTML = pagesHtml;
+
+    delegateEvent(container, 'click', '[data-proxy-remove]', (_, btn) => {
+        const idx = parseInt(btn.dataset.proxyRemove, 10);
+        if (!Number.isNaN(idx)) window._removeProxyCardAt(idx);
+    });
 }
 
 window.printProxySheetNow = () => {

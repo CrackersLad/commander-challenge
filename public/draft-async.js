@@ -1,15 +1,15 @@
-import { db } from './firebase-setup.js?v=12.2';
+import { db } from './firebase-setup.js?v=12.3';
 import { ref, runTransaction, update, get } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.3';
 
 export function renderAsyncDraft(activeDraft, container, s, currentPlayerId, players, utils) {
-    const { sanitizeHTML } = utils;
     const myQueue = activeDraft.queues ? activeDraft.queues[currentPlayerId] : [];
     const myDrafted = activeDraft.drafted ? activeDraft.drafted[currentPlayerId] : [];
 
     if (!myQueue || myQueue.length === 0) {
         let html = `<div style="text-align:center; margin-bottom:20px; width: 100%;">
             <h2 style="color:var(--gold); font-family:Cinzel;">Asynchronous Booster Draft</h2>
-            <p style="color:#ccc;">Drafted: ${myDrafted ? myDrafted.length : 0} / ${activeDraft.draftGoal}</p>
+            <p style="color:#ccc;">Drafted: ${myDrafted ? myDrafted.length : 0} / ${Number(activeDraft.draftGoal) || 0}</p>
         </div>`;
         html += `<div style="text-align:center; color:#aaa; margin-top:40px; width:100%;"><span class="mana-spinner"></span> Waiting for the next pack...</div>`;
         container.innerHTML = html;
@@ -24,7 +24,7 @@ export function renderAsyncDraft(activeDraft, container, s, currentPlayerId, pla
             const order = activeDraft.playerOrder;
             const nextPlayerId = order[(order.indexOf(currentPlayerId) + 1) % order.length];
             const nextPlayerName = players && players[nextPlayerId] ? players[nextPlayerId].name : "Next Player";
-            passingToHtml = `<p style="color:#aaa; font-size: 0.95rem; margin-top: 5px;">Passes next to: <strong style="color:var(--gold);">${sanitizeHTML(nextPlayerName)}</strong></p>`;
+            passingToHtml = `<p style="color:#aaa; font-size: 0.95rem; margin-top: 5px;">Passes next to: <strong style="color:var(--gold);">${escapeHtml(nextPlayerName)}</strong></p>`;
         } else {
             passingToHtml = `<p style="color:#2ecc71; font-size: 0.95rem; margin-top: 5px;"><strong>Final pick of this pack!</strong></p>`;
         }
@@ -32,28 +32,38 @@ export function renderAsyncDraft(activeDraft, container, s, currentPlayerId, pla
 
     let html = `<div style="text-align:center; margin-bottom:20px; width: 100%;">
         <h2 style="color:var(--gold); font-family:Cinzel;">Asynchronous Booster Draft</h2>
-        <p style="color:#ccc; margin-bottom: 5px;">Drafted: ${myDrafted ? myDrafted.length : 0} / ${activeDraft.draftGoal}</p>
+        <p style="color:#ccc; margin-bottom: 5px;">Drafted: ${myDrafted ? myDrafted.length : 0} / ${Number(activeDraft.draftGoal) || 0}</p>
         ${passingToHtml}
     </div>`;
 
     html += `<div style="display:flex; flex-wrap:wrap; justify-content:center; gap:20px; width:100%;">`;
     currentPack.cards.forEach((card) => {
-        let img = card.image_uris?.normal || card.image1;
-        const safeName = sanitizeHTML(card.name);
-        const edhrecSlug = safeName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-        const edhrecLink = `https://edhrec.com/commanders/${edhrecSlug}`;
+        const img = safeHttpUrl(card.image_uris?.normal || card.image1, '');
+        const safeName = escapeHtml(card.name);
+        const edhrecSlug = String(card.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        const edhrecLink = safeHttpUrl(`https://edhrec.com/commanders/${encodeURIComponent(edhrecSlug)}`, '#');
+        const safeRank = escapeHtml(card.display_rank || 'Unranked');
         html += `
             <div class="option-card revealed" style="width:220px; padding:15px;">
-                <a href="${edhrecLink}" target="_blank" title="View on EDHREC">
-                    <img src="${sanitizeHTML(img)}" class="commander-img" style="margin-top:0;" loading="lazy">
+                <a href="${escapeHtml(edhrecLink)}" target="_blank" rel="noopener noreferrer" title="View on EDHREC">
+                    <img src="${escapeHtml(img)}" class="commander-img" style="margin-top:0;" loading="lazy" alt="${safeName}">
                 </a>
-                <p class="rank-tag" style="color:var(--gold); font-weight:bold; font-size: 0.95rem; margin: 10px 0 5px 0;">EDHREC Rank: #${card.display_rank || 'Unranked'}</p>
-                <button class="select-btn" style="width:100%; margin-top:5px; font-size:0.8rem;" onclick="window.interactiveDraftAction('async_pick', { packId: '${currentPack.id}', cardName: \`${safeName}\` }, event)">Draft ${safeName}</button>
+                <p class="rank-tag" style="color:var(--gold); font-weight:bold; font-size: 0.95rem; margin: 10px 0 5px 0;">EDHREC Rank: #${safeRank}</p>
+                <button type="button" class="select-btn" style="width:100%; margin-top:5px; font-size:0.8rem;" data-draft-action="async_pick" data-pack-id="${escapeHtml(currentPack.id)}" data-card-name="${safeName}">Draft ${safeName}</button>
             </div>
         `;
     });
     html += `</div>`;
     container.innerHTML = html;
+
+    delegateEvent(container, 'click', '[data-draft-action="async_pick"]', (event, btn) => {
+        if (typeof window.interactiveDraftAction === 'function') {
+            window.interactiveDraftAction('async_pick', {
+                packId: btn.dataset.packId,
+                cardName: btn.dataset.cardName
+            }, event);
+        }
+    });
 }
 
 export async function handleAsyncPick(payload, currentRoom, currentPlayerId, utils) {

@@ -2,6 +2,8 @@
 // Real-time market pricing (TCGplayer USD, Cardmarket EUR, MTGO TIX)
 // Realistic pack collation, foils, showcase variants, and profit/loss analytics
 
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.3';
+
 let setCache = new Map(); // setCode -> { cards, rarities, info }
 let currentSimulation = null;
 let currentSortMode = 'price-desc'; // 'price-desc', 'price-asc', 'rarity', 'pack'
@@ -1271,11 +1273,14 @@ export async function updateEvDisplay(setCode, market, packEdition, isBox, userC
                 chaseContainer.innerHTML = '<span class="chase-loading">No chase cards identified</span>';
             } else {
                 chaseContainer.innerHTML = evData.topChases.map(chase => `
-                    <div class="chase-chip rarity-${chase.rarity}" onclick="window.inspectBoosterCard('${chase.name}')" title="Inspect ${chase.name}">
-                        <span class="chase-name">${chase.name}</span>
-                        <span class="chase-price">${formatCurrency(chase.price, market)}</span>
+                    <div class="chase-chip rarity-${escapeHtml(chase.rarity)}" data-inspect-chase="${escapeHtml(chase.name)}" title="Inspect ${escapeHtml(chase.name)}">
+                        <span class="chase-name">${escapeHtml(chase.name)}</span>
+                        <span class="chase-price">${escapeHtml(formatCurrency(chase.price, market))}</span>
                     </div>
                 `).join('');
+                delegateEvent(chaseContainer, 'click', '[data-inspect-chase]', (_, el) => {
+                    window.inspectBoosterCard(el.dataset.inspectChase);
+                });
             }
         }
 
@@ -1311,7 +1316,7 @@ function setupSimulatorUI(defaultSetCode, utils) {
     if (datalist && datalist.children.length === 0 && sets.length > 0) {
         let html = '';
         sets.filter(s => s.set_type !== 'commander').forEach(s => {
-            html += `<option value="${s.name} (${s.code.toUpperCase()})"></option>`;
+            html += `<option value="${escapeHtml(s.name)} (${escapeHtml(s.code.toUpperCase())})"></option>`;
         });
         datalist.innerHTML = html;
     }
@@ -1653,7 +1658,7 @@ function playBoosterOpenAnimation(setObj, isBox, numPacks, utils, packEdition = 
                 <div class="booster-sim-foil-sheen"></div>
                 <div class="booster-sim-pack-art">
                     <div class="booster-sim-icon-glow">${isCollector ? '✨' : '📦'}</div>
-                    <div class="booster-sim-title">${utils.sanitizeHTML(setObj.name || setObj.code.toUpperCase())}</div>
+                    <div class="booster-sim-title">${escapeHtml(setObj.name || setObj.code.toUpperCase())}</div>
                     <div class="booster-sim-type-badge">${typeLabel}</div>
                     <div class="booster-sim-progress" id="boosterAnimProgress">Preparing ${isBox ? 'Booster Box' : 'Pack'}...</div>
                 </div>
@@ -1726,26 +1731,34 @@ function renderSimulationResults(sim) {
         cardsGrid.innerHTML = displayCards.map(card => {
             const price = getCardPrice(card, sim.market);
             const isValuable = price >= (sim.isBox ? 5 : 2);
+            const imgSrc = card.image === 'card_back.webp' ? 'card_back.webp' : safeHttpUrl(card.image, 'card_back.webp', { allowRelative: true });
+            const safeCardName = escapeHtml(card.name);
             return `
                 <div class="booster-card-item ${card.isFoil ? 'is-foil-card' : ''} ${isValuable ? 'is-valuable-hit' : ''}" 
-                     onclick="window.inspectBoosterCardByIndex(${card.simIndex !== undefined ? card.simIndex : `'${card.id}'`})"
-                     title="Click to inspect ${card.name} in 3D">
+                     data-inspect-idx="${card.simIndex !== undefined ? card.simIndex : ''}"
+                     data-inspect-id="${escapeHtml(card.id || '')}"
+                     title="Click to inspect ${safeCardName} in 3D">
                     <div class="booster-card-img-wrapper">
-                        <img src="${card.image}" alt="${card.name}" loading="lazy" class="booster-card-img">
+                        <img src="${escapeHtml(imgSrc)}" alt="${safeCardName}" loading="lazy" class="booster-card-img">
                         ${card.isFoil ? '<div class="booster-foil-overlay"></div>' : ''}
                         ${card.isSurgeFoil ? '<span class="booster-foil-tag is-surge-foil">SURGE FOIL</span>' : (card.isSerialized ? '<span class="booster-foil-tag is-serialized">SERIALIZED</span>' : (card.isFoil ? '<span class="booster-foil-tag">FOIL</span>' : ''))}
-                        ${card.specialTag ? `<span class="booster-version-tag">${card.specialTag}</span>` : ''}
-                        <span class="booster-rarity-pill rarity-${card.rarity}">${card.rarity.toUpperCase()}</span>
+                        ${card.specialTag ? `<span class="booster-version-tag">${escapeHtml(card.specialTag)}</span>` : ''}
+                        <span class="booster-rarity-pill rarity-${escapeHtml(card.rarity)}">${escapeHtml(card.rarity.toUpperCase())}</span>
                     </div>
                     <div class="booster-card-footer">
-                        <div class="booster-card-name" title="${card.name}">${card.name}</div>
+                        <div class="booster-card-name" title="${safeCardName}">${safeCardName}</div>
                         <div class="booster-card-price ${price > 5 ? 'high-value' : ''}">
-                            ${formatCurrency(price, sim.market)}
+                            ${escapeHtml(formatCurrency(price, sim.market))}
                         </div>
                     </div>
                 </div>
             `;
         }).join('');
+        delegateEvent(cardsGrid, 'click', '[data-inspect-idx]', (_, el) => {
+            const rawIdx = el.dataset.inspectIdx;
+            const idOrIdx = rawIdx !== '' ? parseInt(rawIdx, 10) : el.dataset.inspectId;
+            window.inspectBoosterCardByIndex(idOrIdx);
+        });
     }
 
     // Render Sidebar Analytics
@@ -1781,7 +1794,7 @@ function renderSidebarAnalytics(sim, container) {
         <div class="booster-sidebar-box">
             <div class="sidebar-header">
                 <div class="sidebar-title">📊 Pulls Analytics</div>
-                <div class="sidebar-subtitle">${sim.setObj.name || sim.setObj.code.toUpperCase()}</div>
+                <div class="sidebar-subtitle">${escapeHtml(sim.setObj.name || sim.setObj.code.toUpperCase())}</div>
                 <div class="sidebar-product-tag">${sim.isCollector ? '✨ Collector ' : (sim.packEdition === 'set' ? '📦 Set ' : (sim.packEdition === 'draft' ? '⚔️ Draft ' : '🎮 Play '))}${sim.isBox ? `Box (${sim.numPacks} Packs)` : 'Pack'}</div>
             </div>
 
@@ -1852,13 +1865,13 @@ function renderSidebarAnalytics(sim, container) {
             <div class="sidebar-section-title">⭐ Top Pulls</div>
             <div class="sidebar-top-hits-list">
                 ${topHits.map((h, i) => `
-                    <div class="top-hit-row" onclick="window.inspectBoosterCardByIndex(${h.simIndex !== undefined ? h.simIndex : `'${h.id}'`})" title="Inspect ${h.name}">
+                    <div class="top-hit-row" data-inspect-idx="${h.simIndex !== undefined ? h.simIndex : ''}" data-inspect-id="${escapeHtml(h.id || '')}" title="Inspect ${escapeHtml(h.name)}">
                         <span class="top-hit-rank">#${i + 1}</span>
                         <div class="top-hit-info">
-                            <div class="top-hit-name">${h.name} ${h.isSurgeFoil ? '<span class="foil-badge-mini" title="Surge Foil">🌊</span>' : (h.isFoil ? '<span class="foil-badge-mini">✨</span>' : '')}</div>
-                            <div class="top-hit-sub">${h.rarity.toUpperCase()} ${h.specialTag ? `• ${h.specialTag}` : ''}</div>
+                            <div class="top-hit-name">${escapeHtml(h.name)} ${h.isSurgeFoil ? '<span class="foil-badge-mini" title="Surge Foil">🌊</span>' : (h.isFoil ? '<span class="foil-badge-mini">✨</span>' : '')}</div>
+                            <div class="top-hit-sub">${escapeHtml(h.rarity.toUpperCase())} ${h.specialTag ? `• ${escapeHtml(h.specialTag)}` : ''}</div>
                         </div>
-                        <span class="top-hit-price">${formatCurrency(getCardPrice(h, sim.market), sim.market)}</span>
+                        <span class="top-hit-price">${escapeHtml(formatCurrency(getCardPrice(h, sim.market), sim.market))}</span>
                     </div>
                 `).join('')}
             </div>
@@ -1889,6 +1902,11 @@ function renderSidebarAnalytics(sim, container) {
             </div>
         </div>
     `;
+    delegateEvent(container, 'click', '[data-inspect-idx]', (_, el) => {
+        const rawIdx = el.dataset.inspectIdx;
+        const idOrIdx = rawIdx !== '' ? parseInt(rawIdx, 10) : el.dataset.inspectId;
+        window.inspectBoosterCardByIndex(idOrIdx);
+    });
 }
 
 // Global action helpers

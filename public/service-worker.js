@@ -1,11 +1,17 @@
 importScripts('https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/9.22.0/firebase-messaging-compat.js');
 
-const CACHE_NAME = 'cmdr-draft-cache-v12.2';
+const CACHE_NAME = 'cmdr-draft-cache-v12.3';
 const urlsToCache = [
   '/',
   '/index.html',
+  '/404.html',
+  '/favicon.svg',
   '/styles.css',
+  '/theme-redesign.css',
+  '/command-deck.css',
+  '/security-utils.js',
+  '/data-service.js',
   '/script.js',
   '/auth.js',
   '/hub.js',
@@ -62,17 +68,26 @@ messaging.onBackgroundMessage((payload) => {
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const urlToOpen = event.notification.data?.url || '/';
-  
+  const rawUrl = typeof event.notification.data?.url === 'string' ? event.notification.data.url.trim() : '/';
+  let targetUrl = self.location.origin + '/';
+  if (rawUrl && !/[\u0000-\u001F\u007F\\]/.test(rawUrl) && !rawUrl.startsWith('//')) {
+    try {
+      const parsed = new URL(rawUrl, self.location.origin);
+      if (parsed.origin === self.location.origin && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
+        targetUrl = parsed.href;
+      }
+    } catch (_) {}
+  }
+
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(windowClients => {
       for (let i = 0; i < windowClients.length; i++) {
         const client = windowClients[i];
-        if (client.url.includes(urlToOpen) && 'focus' in client) {
+        if (client.url === targetUrl && 'focus' in client) {
           return client.focus();
         }
       }
-      if (clients.openWindow) return clients.openWindow(urlToOpen);
+      if (clients.openWindow) return clients.openWindow(targetUrl);
     })
   );
 });
@@ -107,7 +122,12 @@ self.addEventListener('fetch', event => {
         url.pathname.startsWith('/suggestImprovements') ||
         url.pathname.startsWith('/shortenUrl') ||
         url.pathname.startsWith('/getSets') ||
-        url.pathname.startsWith('/checkSetCollection') ||
+        url.pathname.startsWith('/checkSetProgress') ||
+        url.pathname.startsWith('/getDeckName') ||
+        url.pathname.startsWith('/summarizeMatch') ||
+        url.pathname.startsWith('/recommendCardsFromEnteredDecks') ||
+        url.pathname.startsWith('/submitFeedback') ||
+        url.pathname.startsWith('/s/') ||
         url.pathname.startsWith('/api/')) {
         return;
     }
@@ -116,7 +136,7 @@ self.addEventListener('fetch', event => {
     event.respondWith(
         fetch(event.request)
             .then(networkResponse => {
-                if (networkResponse && networkResponse.status === 200) {
+                if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
                     const responseClone = networkResponse.clone();
                     caches.open(CACHE_NAME).then(cache => cache.put(event.request, responseClone));
                 }

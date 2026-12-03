@@ -3,17 +3,107 @@
         let currentAuthUser = null;
 
         function escapeHtml(str) {
-            if (!str) return '';
+            if (typeof window !== 'undefined' && window.MTGSecurity && typeof window.MTGSecurity.escapeHtml === 'function') {
+                return window.MTGSecurity.escapeHtml(str);
+            }
+            if (str === null || str === undefined) return '';
             return String(str)
                 .replace(/&/g, '&amp;')
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#39;');
+                .replace(/'/g, '&#39;')
+                .replace(/`/g, '&#96;');
         }
         window.escapeHtml = escapeHtml;
         function sanitizeHTML(str) { return escapeHtml(str); }
         window.sanitizeHTML = sanitizeHTML;
+
+        function safeHttpUrlLocal(url, fallback = '#', opts = {}) {
+            if (typeof window !== 'undefined' && window.MTGSecurity && typeof window.MTGSecurity.safeHttpUrl === 'function') {
+                return window.MTGSecurity.safeHttpUrl(url, fallback, opts);
+            }
+            if (typeof url !== 'string') return fallback;
+            const trimmed = url.trim();
+            if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return fallback;
+            if (opts && opts.allowRelative && /^\/(?!\/)[^\s\\]*$/.test(trimmed)) return trimmed;
+            try {
+                const parsed = new URL(trimmed);
+                return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.href : fallback;
+            } catch (_) {
+                return fallback;
+            }
+        }
+
+        function getGeminiKeyLocal() {
+            if (typeof window !== 'undefined' && window.MTGSecurity && typeof window.MTGSecurity.getGeminiApiKey === 'function') {
+                return window.MTGSecurity.getGeminiApiKey();
+            }
+            try { localStorage.removeItem('gemini_api_key'); } catch (_) {}
+            try { return sessionStorage.getItem('gemini_api_key') || ''; } catch (_) { return ''; }
+        }
+
+        function setGeminiKeyLocal(val) {
+            if (typeof window !== 'undefined' && window.MTGSecurity && typeof window.MTGSecurity.setGeminiApiKey === 'function') {
+                window.MTGSecurity.setGeminiApiKey(val);
+                return;
+            }
+            try { localStorage.removeItem('gemini_api_key'); } catch (_) {}
+            try {
+                const trimmed = typeof val === 'string' ? val.trim() : '';
+                if (trimmed) sessionStorage.setItem('gemini_api_key', trimmed);
+                else sessionStorage.removeItem('gemini_api_key');
+            } catch (_) {}
+        }
+
+        function getFnUrlLocal(name, prodFallback) {
+            if (typeof window !== 'undefined' && window.MTGSecurity && typeof window.MTGSecurity.getFunctionUrl === 'function') {
+                return window.MTGSecurity.getFunctionUrl(name);
+            }
+            if (typeof window !== 'undefined' && typeof window.getFunctionUrl === 'function') {
+                return window.getFunctionUrl(name);
+            }
+            return prodFallback || `https://us-central1-commander-challenge.cloudfunctions.net/${name}`;
+        }
+
+        async function getProtectedAuthHeaders(extraHeaders = {}) {
+            const authObj = (typeof window !== 'undefined' && window.auth) ? window.auth : null;
+            if (typeof window !== 'undefined' && window.MTGSecurity && typeof window.MTGSecurity.getAuthHeaders === 'function') {
+                const userObj = (authObj && authObj.currentUser) || (typeof window !== 'undefined' ? window.currentUser : null);
+                if (userObj) {
+                    return window.MTGSecurity.getAuthHeaders({ currentUser: userObj }, extraHeaders);
+                }
+            }
+            const headers = { ...(extraHeaders || {}) };
+            const user = (authObj && authObj.currentUser) || (typeof window !== 'undefined' ? window.currentUser : null);
+            if (user && typeof user.getIdToken === 'function') {
+                const token = await user.getIdToken();
+                if (token) headers.Authorization = `Bearer ${token}`;
+            }
+            return headers;
+        }
+
+        const localDelegatedMap = new WeakMap();
+        function delegateEventLocal(rootEl, eventType, selector, handler) {
+            if (typeof window !== 'undefined' && window.MTGSecurity && typeof window.MTGSecurity.delegateEvent === 'function') {
+                return window.MTGSecurity.delegateEvent(rootEl, eventType, selector, handler);
+            }
+            if (!rootEl || typeof handler !== 'function' || !selector) return () => {};
+            let perType = localDelegatedMap.get(rootEl);
+            if (!perType) {
+                perType = new Map();
+                localDelegatedMap.set(rootEl, perType);
+            }
+            const key = `${eventType}::${selector}`;
+            if (perType.has(key)) rootEl.removeEventListener(eventType, perType.get(key));
+            const listener = (event) => {
+                const match = event.target && typeof event.target.closest === 'function' ? event.target.closest(selector) : null;
+                if (match && rootEl.contains(match)) handler(event, match);
+            };
+            perType.set(key, listener);
+            rootEl.addEventListener(eventType, listener);
+            return () => { rootEl.removeEventListener(eventType, listener); perType.delete(key); };
+        }
 
         window.openCollectionTab = function(tab, options = {}) {
             // Normalize tab aliases
@@ -113,9 +203,10 @@
                 if (userDropdownEmail) userDropdownEmail.textContent = currentAuthUser.email || '';
 
                 if (userAvatarEl) {
-                    const avatar = currentAuthUser.photoURL || localStorage.getItem('playerAvatar');
-                    if (avatar) {
-                        userAvatarEl.innerHTML = `<img src="${avatar}" alt="${name}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 50%;">`;
+                    const rawAvatar = currentAuthUser.photoURL || localStorage.getItem('playerAvatar');
+                    const safeAvatar = safeHttpUrlLocal(rawAvatar, '');
+                    if (safeAvatar) {
+                        userAvatarEl.innerHTML = `<img src="${escapeHtml(safeAvatar)}" alt="${escapeHtml(name)}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 50%;">`;
                     } else {
                         userAvatarEl.textContent = name.charAt(0).toUpperCase();
                     }
@@ -1348,14 +1439,18 @@
                     if (isUserLoggedIn) {
                         syncBadge.style.display = 'inline-flex';
                         syncBadge.className = 'account-sync-badge';
-                        syncBadge.innerHTML = `☁️ Synced to ${user.displayName || user.email?.split('@')[0] || 'Account'}`;
+                        syncBadge.textContent = `☁️ Synced to ${user.displayName || user.email?.split('@')[0] || 'Account'}`;
                     } else {
                         syncBadge.style.display = 'inline-flex';
                         syncBadge.className = 'account-sync-badge';
                         syncBadge.style.background = 'rgba(255,255,255,0.06)';
                         syncBadge.style.borderColor = 'rgba(255,255,255,0.15)';
                         syncBadge.style.color = 'var(--text-muted)';
-                        syncBadge.innerHTML = `<a href="javascript:void(0)" onclick="openAuthModal()" style="color: #38bdf8; text-decoration: none;">💾 Stored Locally · Sign in to sync</a>`;
+                        syncBadge.innerHTML = `<button type="button" data-open-auth-modal="1" style="background:none;border:none;padding:0;cursor:pointer;color: #38bdf8; text-decoration: none; font: inherit;">💾 Stored Locally · Sign in to sync</button>`;
+                        delegateEventLocal(syncBadge, 'click', '[data-open-auth-modal]', () => {
+                            if (typeof openAuthModal === 'function') openAuthModal();
+                            else if (typeof window.openAccountModal === 'function') window.openAccountModal();
+                        });
                     }
                 }
                 if (refreshBtn) {
@@ -1439,7 +1534,7 @@
                 const file = input.files[0];
                 if (saveBtn) {
                     saveBtn.disabled = false;
-                    saveBtn.innerHTML = `<span>📥</span> Upload & Save CSV (${file.name})`;
+                    saveBtn.innerHTML = `<span>📥</span> Upload & Save CSV (${escapeHtml(file.name)})`;
                 }
                 if (clearBtn) clearBtn.style.display = 'inline-flex';
             } else {
@@ -1549,10 +1644,11 @@
 
             try {
                 let response = null;
+                const authHeaders = await getProtectedAuthHeaders({ 'Content-Type': 'application/json', 'Accept': 'text/event-stream' });
                 try {
                     response = await fetch('/getCollectionInsights?stream=true', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
+                        headers: authHeaders,
                         body: JSON.stringify({ collectionId: cleanId, forceFresh: true })
                     });
                 } catch (e) {
@@ -1561,9 +1657,9 @@
 
                 if (!response || !response.ok) {
                     try {
-                        response = await fetch('https://us-central1-commander-challenge.cloudfunctions.net/getCollectionInsights?stream=true', {
+                        response = await fetch(`${getFnUrlLocal('getCollectionInsights', 'https://us-central1-commander-challenge.cloudfunctions.net/getCollectionInsights')}?stream=true`, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
+                            headers: authHeaders,
                             body: JSON.stringify({ collectionId: cleanId, forceFresh: true })
                         });
                     } catch (e) {
@@ -1921,7 +2017,7 @@
                     nameSpan.onclick = (e) => openInScryfall(c.name, e);
                     bindImageHover(nameSpan, c.name, c.imageUrl);
 
-                    const setCodeBadge = c.setCode ? `<span class="badge badge-code" style="font-size: 0.72rem;">${c.setCode}${c.collectorNumber ? ` #${c.collectorNumber}` : ''}</span>` : '';
+                    const setCodeBadge = c.setCode ? `<span class="badge badge-code" style="font-size: 0.72rem;">${escapeHtml(c.setCode)}${c.collectorNumber ? ` #${escapeHtml(c.collectorNumber)}` : ''}</span>` : '';
                     const finishBadge = renderFinishBadge(finish);
 
                     leftDiv.innerHTML = `${setCodeBadge} ${finishBadge}`;
@@ -1941,9 +2037,9 @@
                     const qtyCtrl = document.createElement('div');
                     qtyCtrl.className = 'trade-qty-ctrl';
                     qtyCtrl.innerHTML = `
-                        <button type="button" onclick="updateTradeItemQty('have', ${idx}, -1)">-</button>
-                        <span>${c.quantity || 1}</span>
-                        <button type="button" onclick="updateTradeItemQty('have', ${idx}, 1)">+</button>
+                        <button type="button" data-trade-qty-type="have" data-trade-qty-idx="${idx}" data-trade-qty-delta="-1">-</button>
+                        <span>${Number(c.quantity) || 1}</span>
+                        <button type="button" data-trade-qty-type="have" data-trade-qty-idx="${idx}" data-trade-qty-delta="1">+</button>
                     `;
 
                     const delBtn = document.createElement('button');
@@ -1998,7 +2094,7 @@
                     nameSpan.onclick = (e) => openInScryfall(c.name, e);
                     bindImageHover(nameSpan, c.name, c.imageUrl);
 
-                    const setCodeBadge = c.setCode ? `<span class="badge badge-code" style="font-size: 0.72rem;">${c.setCode}${c.collectorNumber ? ` #${c.collectorNumber}` : ''}</span>` : '';
+                    const setCodeBadge = c.setCode ? `<span class="badge badge-code" style="font-size: 0.72rem;">${escapeHtml(c.setCode)}${c.collectorNumber ? ` #${escapeHtml(c.collectorNumber)}` : ''}</span>` : '';
                     const finishBadge = renderFinishBadge(finish);
 
                     leftDiv.innerHTML = `${setCodeBadge} ${finishBadge}`;
@@ -2018,9 +2114,9 @@
                     const qtyCtrl = document.createElement('div');
                     qtyCtrl.className = 'trade-qty-ctrl';
                     qtyCtrl.innerHTML = `
-                        <button type="button" onclick="updateTradeItemQty('want', ${idx}, -1)">-</button>
-                        <span>${c.quantity || 1}</span>
-                        <button type="button" onclick="updateTradeItemQty('want', ${idx}, 1)">+</button>
+                        <button type="button" data-trade-qty-type="want" data-trade-qty-idx="${idx}" data-trade-qty-delta="-1">-</button>
+                        <span>${Number(c.quantity) || 1}</span>
+                        <button type="button" data-trade-qty-type="want" data-trade-qty-idx="${idx}" data-trade-qty-delta="1">+</button>
                     `;
 
                     const delBtn = document.createElement('button');
@@ -2043,6 +2139,13 @@
                     wantsListEl.appendChild(li);
                 });
             }
+
+            delegateEventLocal(havesListEl, 'click', '[data-trade-qty-idx]', (_, btn) => {
+                updateTradeItemQty(btn.dataset.tradeQtyType, parseInt(btn.dataset.tradeQtyIdx, 10), parseInt(btn.dataset.tradeQtyDelta, 10));
+            });
+            delegateEventLocal(wantsListEl, 'click', '[data-trade-qty-idx]', (_, btn) => {
+                updateTradeItemQty(btn.dataset.tradeQtyType, parseInt(btn.dataset.tradeQtyIdx, 10), parseInt(btn.dataset.tradeQtyDelta, 10));
+            });
 
             // Summary stats formatted with active market currency
             document.getElementById('tradeHavesValue').textContent = `${curr}${totalHavesValue.toFixed(2)}`;
@@ -2181,15 +2284,16 @@
                 // Request short URL from backend
                 let shortenedUrl = "";
                 try {
+                    const authHeaders = await getProtectedAuthHeaders({ 'Content-Type': 'application/json' });
                     let res = await fetch('/shortenUrl', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: authHeaders,
                         body: JSON.stringify({ url: compactUrl })
                     });
                     if (!res.ok) {
-                        res = await fetch('https://us-central1-commander-challenge.cloudfunctions.net/shortenUrl', {
+                        res = await fetch(getFnUrlLocal('shortenUrl', 'https://us-central1-commander-challenge.cloudfunctions.net/shortenUrl'), {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: authHeaders,
                             body: JSON.stringify({ url: compactUrl })
                         });
                     }
@@ -2212,10 +2316,11 @@
 
                 if (shortStatus) {
                     if (shortenedUrl) {
-                        shortStatus.innerHTML = `✨ <strong>Short link ready!</strong> Clean URL (${finalUrl.length} chars) perfect for Discord, Reddit, or texts. <a href="javascript:void(0)" onclick="toggleDirectShareLink()" style="color:var(--primary-color);text-decoration:underline;margin-left:6px;">Show full direct link</a>`;
+                        shortStatus.innerHTML = `✨ <strong>Short link ready!</strong> Clean URL (${finalUrl.length} chars) perfect for Discord, Reddit, or texts. <button type="button" data-toggle-direct-share="1" style="background:none;border:none;padding:0;cursor:pointer;color:var(--primary-color);text-decoration:underline;margin-left:6px;font:inherit;">Show full direct link</button>`;
                     } else {
-                        shortStatus.innerHTML = `⚡ Compact Direct Link (${finalUrl.length} chars).`;
+                        shortStatus.textContent = `⚡ Compact Direct Link (${finalUrl.length} chars).`;
                     }
+                    delegateEventLocal(shortStatus, 'click', '[data-toggle-direct-share]', () => toggleDirectShareLink());
                 }
             } catch (err) {
                 console.error("Failed to generate share URL:", err);
@@ -2239,14 +2344,14 @@
                 if (input.dataset.shortUrl) {
                     input.value = input.dataset.shortUrl;
                     if (shortStatus) {
-                        shortStatus.innerHTML = `✨ <strong>Short Link Active</strong>. <a href="javascript:void(0)" onclick="toggleDirectShareLink()" style="color:var(--primary-color);text-decoration:underline;margin-left:6px;">Show full direct link</a>`;
+                        shortStatus.innerHTML = `✨ <strong>Short Link Active</strong>. <button type="button" data-toggle-direct-share="1" style="background:none;border:none;padding:0;cursor:pointer;color:var(--primary-color);text-decoration:underline;margin-left:6px;font:inherit;">Show full direct link</button>`;
                     }
                 }
             } else {
                 // Show direct link
                 input.value = input.dataset.directUrl;
                 if (shortStatus) {
-                    shortStatus.innerHTML = `🔗 Direct compact URL displayed (${input.value.length} chars). <a href="javascript:void(0)" onclick="toggleDirectShareLink()" style="color:var(--primary-color);text-decoration:underline;margin-left:6px;">Switch to short link</a>`;
+                    shortStatus.innerHTML = `🔗 Direct compact URL displayed (${input.value.length} chars). <button type="button" data-toggle-direct-share="1" style="background:none;border:none;padding:0;cursor:pointer;color:var(--primary-color);text-decoration:underline;margin-left:6px;font:inherit;">Switch to short link</button>`;
                 }
             }
         }
@@ -2527,8 +2632,8 @@
                 <ul style="list-style: none; padding: 0; margin: 0; max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem;">
                     ${cardsYouNeed.length > 0 ? cardsYouNeed.map(c => `
                         <li style="display: flex; justify-content: space-between; align-items: center; background: var(--bg-color); padding: 0.35rem 0.6rem; border-radius: 6px;">
-                            <span>${c.quantity}x <strong>${c.name}</strong> ${c.setCode ? `<span class="badge badge-code">${c.setCode}</span>` : ''}</span>
-                            <span style="color: #34d399; font-weight: 700;">${c.priceUsd ? `$${(c.priceUsd * c.quantity).toFixed(2)}` : ''}</span>
+                            <span>${Number(c.quantity) || 1}x <strong>${escapeHtml(c.name)}</strong> ${c.setCode ? `<span class="badge badge-code">${escapeHtml(c.setCode)}</span>` : ''}</span>
+                            <span style="color: #34d399; font-weight: 700;">${c.priceUsd ? `$${(Number(c.priceUsd) * (Number(c.quantity) || 1)).toFixed(2)}` : ''}</span>
                         </li>
                     `).join('') : '<li style="color: var(--text-muted); padding: 0.5rem 0;">You already own all cards offered by your friend!</li>'}
                 </ul>
@@ -2546,8 +2651,8 @@
                 <ul style="list-style: none; padding: 0; margin: 0; max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem;">
                     ${cardsYouCanOffer.length > 0 ? cardsYouCanOffer.map(c => `
                         <li style="display: flex; justify-content: space-between; align-items: center; background: var(--bg-color); padding: 0.35rem 0.6rem; border-radius: 6px;">
-                            <span>${c.quantity}x <strong>${c.name}</strong> <span class="badge" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; font-size: 0.72rem;">You own: ${c.youOwn}x</span></span>
-                            <span style="color: #38bdf8; font-weight: 700;">${c.priceUsd ? `$${(c.priceUsd * c.quantity).toFixed(2)}` : ''}</span>
+                            <span>${Number(c.quantity) || 1}x <strong>${escapeHtml(c.name)}</strong> <span class="badge" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; font-size: 0.72rem;">You own: ${Number(c.youOwn) || 0}x</span></span>
+                            <span style="color: #38bdf8; font-weight: 700;">${c.priceUsd ? `$${(Number(c.priceUsd) * (Number(c.quantity) || 1)).toFixed(2)}` : ''}</span>
                         </li>
                     `).join('') : `<li style="color: var(--text-muted); padding: 0.5rem 0;">${hasCollection ? 'You don’t have extra copies of cards on their wishlist.' : 'Load your collection to see matches.'}</li>`}
                 </ul>
@@ -2562,17 +2667,6 @@
         let currentBuildFilter = 'all'; // 'all' | 'precon' | 'edhrec' | 'owned_cmdrs'
         let currentBuildThreshold = 50; // 50 (default) | 75 | 0
         const expandedMissingDrawers = new Set();
-
-        function escapeHtml(str) {
-            if (!str) return '';
-            return String(str)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#039;');
-        }
-        window.escapeHtml = escapeHtml;
 
         function showHoverPreview(e, cardName) {
             if (typeof showScryfallHover === 'function') {
@@ -2833,7 +2927,7 @@
                 let popularDecks = [];
 
                 try {
-                    const res = await fetch('./commander-precons.json?v=12.2');
+                    const res = await fetch('./commander-precons.json?v=12.3');
                     if (res.ok) {
                         const preconsData = await res.json();
                         if (Array.isArray(preconsData) && preconsData.length > 0) {
@@ -2869,7 +2963,7 @@
                 }
 
                 try {
-                    const popRes = await fetch('./archidekt-popular-decks.json?v=12.2');
+                    const popRes = await fetch('./archidekt-popular-decks.json?v=12.3');
                     if (popRes.ok) {
                         const popData = await popRes.json();
                         if (Array.isArray(popData) && popData.length > 0) {
@@ -2953,13 +3047,16 @@
             const topChips = ownedCmdrs.slice(0, 8);
             chipsContainer.innerHTML = topChips.map(c => `
                 <button type="button" class="secondary-btn" style="padding: 2px 8px; font-size: 0.74rem; border-radius: 20px; display: inline-flex; align-items: center; gap: 4px; background: rgba(56, 189, 248, 0.08); border-color: rgba(56, 189, 248, 0.25);"
-                        onclick="selectAndSearchCommander('${escapeHtml(c.name.replace(/'/g, "\\'"))}')"
+                        data-select-cmdr="${escapeHtml(c.name)}"
                         title="Search Archidekt for community decks using ${escapeHtml(c.name)}">
                     <span>👑</span>
                     <strong>${escapeHtml(c.name.length > 22 ? c.name.slice(0, 20) + '...' : c.name)}</strong>
                     <span style="color: var(--text-muted); font-size: 0.68rem;">(${c.count})</span>
                 </button>
             `).join('') + (ownedCmdrs.length > 8 ? `<span style="color: var(--text-muted); font-size: 0.74rem;">+${ownedCmdrs.length - 8} more in dropdown</span>` : '');
+            delegateEventLocal(chipsContainer, 'click', '[data-select-cmdr]', (_, btn) => {
+                selectAndSearchCommander(btn.dataset.selectCmdr);
+            });
         }
 
         function selectAndSearchCommander(name) {
@@ -3009,9 +3106,10 @@
             showToast(`Searching Archidekt in real-time for decks featuring "${commanderName}"... 🔍`);
 
             try {
+                const authHeaders = await getProtectedAuthHeaders({ 'Content-Type': 'application/json' });
                 const resp = await fetch('/searchCommanderDecks', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: authHeaders,
                     body: JSON.stringify({
                         commander: commanderName,
                         orderBy,
@@ -3069,11 +3167,12 @@
 
             try {
                 const allFetched = [];
+                const authHeaders = await getProtectedAuthHeaders({ 'Content-Type': 'application/json' });
                 for (const cmdr of topCmdrs) {
                     try {
                         const resp = await fetch('/searchCommanderDecks', {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: authHeaders,
                             body: JSON.stringify({
                                 commander: cmdr.name,
                                 orderBy: '-viewCount',
@@ -3221,16 +3320,18 @@
             if (subEl) {
                 const bInfo = deck.type !== 'precon' ? getBracketInfo(deck.bracket || getDeckPowerBracket(deck)) : null;
                 subEl.innerHTML = `
-                    Commander: <strong>${deck.commander}</strong> • 
+                    Commander: <strong>${escapeHtml(deck.commander)}</strong> • 
                     ${deck.type === 'precon' 
-                        ? `Precon (${deck.set})` 
-                        : `EDHREC Meta Archetype ${bInfo ? `• <span class="badge" style="background: ${bInfo.bg}; color: ${bInfo.color}; border: 1px solid ${bInfo.border}; font-size: 0.74rem; font-weight: 800; padding: 2px 7px;" title="${bInfo.desc}">⚖️ Bracket ${bInfo.num} (${bInfo.label})</span>` : ''}`
+                        ? `Precon (${escapeHtml(deck.set)})` 
+                        : `EDHREC Meta Archetype ${bInfo ? `• <span class="badge" style="background: ${bInfo.bg}; color: ${bInfo.color}; border: 1px solid ${bInfo.border}; font-size: 0.74rem; font-weight: 800; padding: 2px 7px;" title="${escapeHtml(bInfo.desc)}">⚖️ Bracket ${bInfo.num} (${escapeHtml(bInfo.label)})</span>` : ''}`
                     }
                 `;
             }
             if (sourceLink) {
-                if (deck.sourceUrl) {
-                    sourceLink.href = deck.sourceUrl;
+                const safeSrcUrl = safeHttpUrlLocal(deck.sourceUrl, '');
+                if (safeSrcUrl) {
+                    sourceLink.href = safeSrcUrl;
+                    sourceLink.rel = 'noopener noreferrer';
                     sourceLink.style.display = 'inline-flex';
                 } else {
                     sourceLink.style.display = 'none';
@@ -3325,11 +3426,11 @@
                         </div>
                         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0.35rem;">
                             ${cardsInCat.map(c => {
-                                const safeCName = (c.name || '').replace(/'/g, "\\'");
+                                const safeCNameAttr = escapeHtml(c.name || '');
                                 return `
                                     <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.3rem 0.55rem; background: rgba(255,255,255,0.02); border-radius: 6px; font-size: 0.82rem;">
-                                        <span class="hover-card-link" onmouseenter="bindHoverName(this, '${safeCName}')" style="color: var(--text-color); cursor: pointer; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; max-width: 180px;">
-                                            ${c.quantity && c.quantity > 1 ? `<strong>${c.quantity}x</strong> ` : ''}${c.name}
+                                        <span class="hover-card-link" data-hover-card="${safeCNameAttr}" style="color: var(--text-color); cursor: pointer; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; max-width: 180px;">
+                                            ${c.quantity && c.quantity > 1 ? `<strong>${Number(c.quantity)}x</strong> ` : ''}${safeCNameAttr}
                                         </span>
                                         <div style="display: flex; align-items: center; gap: 0.35rem;">
                                             ${c.isBasic ? `
@@ -3351,6 +3452,9 @@
             if (bodyEl) {
                 bodyEl.innerHTML = html;
                 bodyEl.scrollTop = 0;
+                delegateEventLocal(bodyEl, 'mouseenter', '[data-hover-card]', (e, el) => {
+                    bindHoverName(el, el.dataset.hoverCard);
+                });
             }
             modal.style.display = 'flex';
             document.body.style.overflow = 'hidden';
@@ -3501,13 +3605,14 @@
 
                 try {
                     let response = null;
+                    const authHeaders = await getProtectedAuthHeaders({
+                        'Content-Type': 'application/json',
+                        'Accept': 'text/event-stream'
+                    });
                     try {
                         response = await fetch('/getCollectionInsights?stream=true', {
                             method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                'Accept': 'text/event-stream'
-                            },
+                            headers: authHeaders,
                             body: JSON.stringify({ collectionId })
                         });
                     } catch (netErr) {
@@ -3516,12 +3621,9 @@
 
                     if (!response || !response.ok) {
                         try {
-                            response = await fetch('https://us-central1-commander-challenge.cloudfunctions.net/getCollectionInsights?stream=true', {
+                            response = await fetch(`${getFnUrlLocal('getCollectionInsights', 'https://us-central1-commander-challenge.cloudfunctions.net/getCollectionInsights')}?stream=true`, {
                                 method: 'POST',
-                                headers: {
-                                    'Content-Type': 'application/json',
-                                    'Accept': 'text/event-stream'
-                                },
+                                headers: authHeaders,
                                 body: JSON.stringify({ collectionId })
                             });
                         } catch (directErr) {
@@ -3625,7 +3727,7 @@
                         grid.innerHTML = `
                             <div style="grid-column: 1 / -1; padding: 3rem 1.5rem; text-align: center; color: var(--status-missing); background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 12px;">
                                 <div style="font-size: 2rem; margin-bottom: 0.5rem;">⚠️</div>
-                                <h3 style="margin: 0 0 0.5rem 0; color: #f87171;">No cards found in Collection #${collectionId}</h3>
+                                <h3 style="margin: 0 0 0.5rem 0; color: #f87171;">No cards found in Collection #${escapeHtml(collectionId)}</h3>
                                 <p style="margin: 0 0 1rem 0; font-size: 0.9rem; color: var(--text-muted);">Please make sure the collection ID is correct and public on Archidekt, or upload a collection CSV file.</p>
                                 <button type="button" class="main-btn" onclick="renderBuildSection(true)">Retry Analysis</button>
                             </div>
@@ -3637,8 +3739,8 @@
                     grid.innerHTML = `
                         <div style="grid-column: 1 / -1; padding: 3rem 1.5rem; text-align: center; color: var(--status-missing); background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 12px;">
                             <div style="font-size: 2rem; margin-bottom: 0.5rem;">⚠️</div>
-                            <h3 style="margin: 0 0 0.5rem 0; color: #f87171;">Could not load collection #${collectionId}</h3>
-                            <p style="margin: 0 0 1rem 0; font-size: 0.9rem; color: var(--text-muted);">${err.message}</p>
+                            <h3 style="margin: 0 0 0.5rem 0; color: #f87171;">Could not load collection #${escapeHtml(collectionId)}</h3>
+                            <p style="margin: 0 0 1rem 0; font-size: 0.9rem; color: var(--text-muted);">${escapeHtml(err.message)}</p>
                             <button type="button" class="main-btn" onclick="renderBuildSection(true)">Retry Analysis</button>
                         </div>
                     `;
@@ -3689,9 +3791,10 @@
                 try {
                     const deckIds = Array.from(activeDeckIds).filter(id => id && !String(id).startsWith('custom:')).join(',');
                     if (deckIds || (customPastedDecks && customPastedDecks.length > 0)) {
+                        const authHeaders = await getProtectedAuthHeaders({ 'Content-Type': 'application/json' });
                         const resp = await fetch('/compareDecks', {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: authHeaders,
                             body: JSON.stringify({
                                 deckIds,
                                 customDecks: customPastedDecks,
@@ -4019,19 +4122,22 @@
                         card.className = 'build-deck-card';
 
                         const deckColors = Array.isArray(d.colors) ? d.colors : [];
-                        const colorPips = deckColors.map(c => `<span class="badge" style="font-size: 0.72rem; padding: 1px 5px; font-weight: 800;">${c}</span>`).join(' ') || '<span class="badge" style="font-size:0.7rem;">Colorless</span>';
+                        const colorPips = deckColors.map(c => `<span class="badge" style="font-size: 0.72rem; padding: 1px 5px; font-weight: 800;">${escapeHtml(c)}</span>`).join(' ') || '<span class="badge" style="font-size:0.7rem;">Colorless</span>';
                         const isDrawerOpen = expandedMissingDrawers.has(d.id);
-                        const safeName = (d.name || '').replace(/'/g, "\\'");
-                        const safeCmdr = (d.commander || '').replace(/'/g, "\\'");
-                        const bannerImg = d.imageUrl || (d.scryfallId ? `https://api.scryfall.com/cards/${d.scryfallId}?format=image&version=art_crop` : `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(d.commander)}&format=image&version=art_crop`);
-                        const fallbackImg = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(d.commander)}&format=image&version=art_crop`;
+                        const safeNameAttr = escapeHtml(d.name || '');
+                        const safeCmdrAttr = escapeHtml(d.commander || '');
+                        const safeIdAttr = escapeHtml(d.id || '');
+                        const fallbackImg = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(d.commander || '')}&format=image&version=art_crop`;
+                        const rawBannerImg = d.imageUrl || (d.scryfallId ? `https://api.scryfall.com/cards/${encodeURIComponent(d.scryfallId)}?format=image&version=art_crop` : fallbackImg);
+                        const bannerImg = safeHttpUrlLocal(rawBannerImg, fallbackImg);
+                        const safeSrcUrl = d.sourceUrl ? safeHttpUrlLocal(d.sourceUrl, '') : '';
                         const missingList = Array.isArray(d.missingCards) ? d.missingCards : [];
                         const costDisplay = (d.estMissingCostLocal || 0).toFixed(2);
                         const bInfo = d.type !== 'precon' ? getBracketInfo(d.bracket || getDeckPowerBracket(d)) : null;
 
                         let typeBadgeHtml = '';
                         if (d.type === 'precon') {
-                            typeBadgeHtml = `Precon (${d.set})`;
+                            typeBadgeHtml = `Precon (${escapeHtml(d.set)})`;
                         } else if (d.type === 'community') {
                             typeBadgeHtml = `⭐ Archidekt Top Rated`;
                         } else {
@@ -4045,20 +4151,19 @@
 
                         card.innerHTML = `
                             <div class="build-deck-banner">
-                                <img src="${bannerImg}" alt="${safeCmdr}" loading="lazy" class="build-deck-banner-img"
-                                     onerror="this.onerror=null; this.src='${fallbackImg}';">
+                                <img src="${escapeHtml(bannerImg)}" alt="${safeCmdrAttr}" loading="lazy" class="build-deck-banner-img" data-fallback-src="${escapeHtml(fallbackImg)}">
                                 <div class="build-deck-banner-overlay">
                                     <div style="display: flex; gap: 0.35rem; align-items: center; flex-wrap: wrap;">
                                         <span class="badge" style="background: rgba(15, 23, 42, 0.85); color: #f8fafc; font-size: 0.72rem; border: 1px solid rgba(255, 255, 255, 0.2);">
                                             ${typeBadgeHtml}
                                         </span>
                                         ${bInfo ? `
-                                            <span class="badge" style="background: ${bInfo.bg}; color: ${bInfo.color}; border: 1px solid ${bInfo.border}; font-size: 0.72rem; font-weight: 800; padding: 1px 6px;" title="${bInfo.desc}">
-                                                ⚖️ Bracket ${bInfo.num} (${bInfo.label})
+                                            <span class="badge" style="background: ${bInfo.bg}; color: ${bInfo.color}; border: 1px solid ${bInfo.border}; font-size: 0.72rem; font-weight: 800; padding: 1px 6px;" title="${escapeHtml(bInfo.desc)}">
+                                                ⚖️ Bracket ${bInfo.num} (${escapeHtml(bInfo.label)})
                                             </span>
                                         ` : ''}
                                         ${d.ownsCommander ? `<span class="badge" style="background: rgba(16, 185, 129, 0.9); color: #fff; font-size: 0.72rem; font-weight: 800;">👑 Own Commander</span>` : ''}
-                                        ${d.sourceUrl ? `<a href="${d.sourceUrl}" target="_blank" rel="noopener noreferrer" class="badge" style="background: rgba(15, 23, 42, 0.85); color: #38bdf8; text-decoration: none; border: 1px solid rgba(56, 189, 248, 0.35); font-size: 0.72rem;" title="View official decklist source">${sourceLabel}</a>` : ''}
+                                        ${safeSrcUrl ? `<a href="${escapeHtml(safeSrcUrl)}" target="_blank" rel="noopener noreferrer" class="badge" style="background: rgba(15, 23, 42, 0.85); color: #38bdf8; text-decoration: none; border: 1px solid rgba(56, 189, 248, 0.35); font-size: 0.72rem;" title="View official decklist source">${sourceLabel}</a>` : ''}
                                     </div>
                                     <div style="display: flex; gap: 0.25rem;">
                                         ${colorPips}
@@ -4067,13 +4172,13 @@
                             </div>
                             <div style="padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; flex: 1;">
                                 <div>
-                                    <h4 style="margin: 0; font-size: 1.08rem; font-weight: 800;">${d.name}</h4>
+                                    <h4 style="margin: 0; font-size: 1.08rem; font-weight: 800;">${safeNameAttr}</h4>
                                     <div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.2rem; display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
-                                        <span>Commander: <strong>${d.commander}</strong></span>
-                                        ${d.creator ? `<span>• by <strong>${d.creator}</strong></span>` : ''}
+                                        <span>Commander: <strong>${safeCmdrAttr}</strong></span>
+                                        ${d.creator ? `<span>• by <strong>${escapeHtml(d.creator)}</strong></span>` : ''}
                                         ${d.views ? `<span>• 👁️ ${(d.views).toLocaleString()}</span>` : ''}
-                                        ${d.theme && !d.creator ? `<span>• <span style="color: #94a3b8;">${d.theme}</span></span>` : ''}
-                                        ${bInfo ? `<span class="badge" style="background: ${bInfo.bg}; color: ${bInfo.color}; border: 1px solid ${bInfo.border}; font-size: 0.68rem; padding: 1px 6px; font-weight: 800;" title="${bInfo.desc}">⚖️ Bracket ${bInfo.num}</span>` : ''}
+                                        ${d.theme && !d.creator ? `<span>• <span style="color: #94a3b8;">${escapeHtml(d.theme)}</span></span>` : ''}
+                                        ${bInfo ? `<span class="badge" style="background: ${bInfo.bg}; color: ${bInfo.color}; border: 1px solid ${bInfo.border}; font-size: 0.68rem; padding: 1px 6px; font-weight: 800;" title="${escapeHtml(bInfo.desc)}">⚖️ Bracket ${bInfo.num}</span>` : ''}
                                     </div>
                                 </div>
 
@@ -4098,7 +4203,7 @@
                                         </div>
                                         <div>
                                             ${missingList.length > 0 ? `
-                                                <button type="button" class="secondary-btn" style="padding: 2px 8px; font-size: 0.75rem;" onclick="toggleMissingDrawer('${d.id}')">
+                                                <button type="button" class="secondary-btn" style="padding: 2px 8px; font-size: 0.75rem;" data-toggle-missing="${safeIdAttr}">
                                                     ${isDrawerOpen ? '▲ Hide Missing' : `▼ Missing (${missingList.length})`}
                                                 </button>
                                             ` : '<span style="color:#34d399; font-weight:700;">🎉 100% Owned!</span>'}
@@ -4114,7 +4219,7 @@
                                             <div style="display: flex; flex-direction: column; gap: 0.3rem;">
                                                 ${missingList.map(c => `
                                                     <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; padding: 2px 4px; border-radius: 4px; background: rgba(255,255,255,0.02);">
-                                                        <span class="hover-card-link" onmouseenter="bindHoverName(this, '${(c.name || '').replace(/'/g, "\\'")}')" style="color: var(--text-color);">${c.quantity && c.quantity > 1 ? `${c.quantity}x ` : ''}${c.name}</span>
+                                                        <span class="hover-card-link" data-hover-card="${escapeHtml(c.name || '')}" style="color: var(--text-color);">${c.quantity && c.quantity > 1 ? `${Number(c.quantity)}x ` : ''}${escapeHtml(c.name || '')}</span>
                                                         <span style="color: var(--text-muted); font-size: 0.74rem;">${currSymbol}${((c.price || 0) * (currentMarket === 'cardmarket' ? 0.92 : 1.0)).toFixed(2)}</span>
                                                     </div>
                                                 `).join('')}
@@ -4125,17 +4230,17 @@
 
                                 <!-- Action Buttons (AI Optimizer removed as requested) -->
                                 <div style="display: flex; gap: 0.45rem; margin-top: auto; padding-top: 0.5rem; flex-wrap: wrap;">
-                                    <button type="button" class="secondary-btn" style="flex: 1; padding: 0.45rem 0.65rem; font-size: 0.78rem;" onclick="openBuildDecklistModal('${d.id}')">
+                                    <button type="button" class="secondary-btn" style="flex: 1; padding: 0.45rem 0.65rem; font-size: 0.78rem;" data-open-decklist="${safeIdAttr}">
                                         📜 View Decklist
                                     </button>
-                                    <button type="button" class="secondary-btn" style="flex: 1; padding: 0.45rem 0.65rem; font-size: 0.78rem;" onclick="addMissingCardsToWants('${d.id}')">
+                                    <button type="button" class="secondary-btn" style="flex: 1; padding: 0.45rem 0.65rem; font-size: 0.78rem;" data-add-missing="${safeIdAttr}">
                                         📋 Add Missing
                                     </button>
-                                    <button type="button" class="secondary-btn" style="padding: 0.45rem 0.65rem; font-size: 0.78rem;" onclick="loadBuildDeckIntoComparator('${d.id}', '${safeName}')">
+                                    <button type="button" class="secondary-btn" style="padding: 0.45rem 0.65rem; font-size: 0.78rem;" data-compare-build-id="${safeIdAttr}" data-compare-build-name="${safeNameAttr}">
                                         🔍 Compare
                                     </button>
-                                    ${d.sourceUrl ? `
-                                        <a href="${d.sourceUrl}" target="_blank" rel="noopener noreferrer" class="secondary-btn" style="padding: 0.45rem 0.65rem; font-size: 0.78rem; text-decoration: none; display: inline-flex; align-items: center;" title="Open original deck source">
+                                    ${safeSrcUrl ? `
+                                        <a href="${escapeHtml(safeSrcUrl)}" target="_blank" rel="noopener noreferrer" class="secondary-btn" style="padding: 0.45rem 0.65rem; font-size: 0.78rem; text-decoration: none; display: inline-flex; align-items: center;" title="Open original deck source">
                                             ↗ Source
                                         </a>
                                     ` : ''}
@@ -4143,11 +4248,24 @@
                             </div>
                         `;
 
+                        const bannerImgEl = card.querySelector('.build-deck-banner-img');
+                        if (bannerImgEl) {
+                            bannerImgEl.addEventListener('error', function onBannerErr() {
+                                bannerImgEl.removeEventListener('error', onBannerErr);
+                                bannerImgEl.src = fallbackImg;
+                            });
+                        }
+
                         grid.appendChild(card);
                     } catch (cardErr) {
                         console.warn('Error rendering deck card:', d.name, cardErr);
                     }
                 });
+                delegateEventLocal(grid, 'click', '[data-toggle-missing]', (_, btn) => toggleMissingDrawer(btn.dataset.toggleMissing));
+                delegateEventLocal(grid, 'click', '[data-open-decklist]', (_, btn) => openBuildDecklistModal(btn.dataset.openDecklist));
+                delegateEventLocal(grid, 'click', '[data-add-missing]', (_, btn) => addMissingCardsToWants(btn.dataset.addMissing));
+                delegateEventLocal(grid, 'click', '[data-compare-build-id]', (_, btn) => loadBuildDeckIntoComparator(btn.dataset.compareBuildId, btn.dataset.compareBuildName));
+                delegateEventLocal(grid, 'mouseenter', '[data-hover-card]', (_, el) => bindHoverName(el, el.dataset.hoverCard));
             }
 
             if (filtered.length === 0) {
@@ -4315,13 +4433,13 @@
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem; border-bottom: 1px solid var(--border-color); padding-bottom: 0.75rem;">
                         <div>
                             <h4 style="margin: 0; font-size: 1.15rem; font-weight: 800; display: flex; align-items: center; gap: 0.45rem;">
-                                <span>🎯</span> Upgrades for: ${deck.name}
+                                <span>🎯</span> Upgrades for: ${escapeHtml(deck.name)}
                             </h4>
                             <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;">
                                 Found <strong>${upgradesList.length} unused cards</strong> in your collection that could power up this deck.
                             </div>
                         </div>
-                        <button type="button" class="secondary-btn ai-btn" style="font-size: 0.8rem;" onclick="openAiOptimizerForDeck('${deck.id}')">
+                        <button type="button" class="secondary-btn ai-btn" style="font-size: 0.8rem;" data-open-ai-deck="${escapeHtml(deck.id)}">
                             <span>✨ AI Deep Optimizer</span>
                         </button>
                     </div>
@@ -4332,18 +4450,18 @@
                                 <div class="build-upgrade-card">
                                     <div style="display: flex; justify-content: space-between; align-items: flex-start;">
                                         <div>
-                                            <strong style="color: var(--text-color); cursor: pointer;" onmouseenter="showHoverPreview(event, '${escapeHtml(u.name)}')" onmouseleave="hideHoverPreview()">
-                                                ${u.name}
+                                            <strong style="color: var(--text-color); cursor: pointer;" data-upgrade-hover="${escapeHtml(u.name)}">
+                                                ${escapeHtml(u.name)}
                                             </strong>
-                                            <div style="font-size: 0.74rem; color: #38bdf8; margin-top: 2px;">${u.reason}</div>
+                                            <div style="font-size: 0.74rem; color: #38bdf8; margin-top: 2px;">${escapeHtml(u.reason)}</div>
                                         </div>
                                         <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #34d399; font-size: 0.72rem;">${curr}${u.price.toFixed(2)}</span>
                                     </div>
                                     <div style="font-size: 0.75rem; color: var(--text-muted); display: flex; gap: 0.4rem; align-items: center;">
                                         <span>Status: Owned in binder</span>
-                                        ${u.finish && u.finish !== 'Normal' ? `<span class="badge badge-foil" style="font-size: 0.68rem;">${u.finish}</span>` : ''}
+                                        ${u.finish && u.finish !== 'Normal' ? `<span class="badge badge-foil" style="font-size: 0.68rem;">${escapeHtml(u.finish)}</span>` : ''}
                                     </div>
-                                    <button type="button" class="secondary-btn" style="padding: 0.35rem 0.55rem; font-size: 0.75rem; margin-top: auto;" onclick="addToTradeBinder({ name: '${escapeHtml(u.name)}', type: 'have', priceUsd: ${u.price} }); showToast('Added ${escapeHtml(u.name)} to trade binder!');">
+                                    <button type="button" class="secondary-btn" style="padding: 0.35rem 0.55rem; font-size: 0.75rem; margin-top: auto;" data-add-trade-name="${escapeHtml(u.name)}" data-add-trade-price="${Number(u.price) || 0}">
                                         <span>➕ Add to Trade Have</span>
                                     </button>
                                 </div>
@@ -4358,6 +4476,15 @@
 
                 container.appendChild(deckSection);
             });
+            delegateEventLocal(container, 'click', '[data-open-ai-deck]', (_, btn) => openAiOptimizerForDeck(btn.dataset.openAiDeck));
+            delegateEventLocal(container, 'click', '[data-add-trade-name]', (_, btn) => {
+                const cardName = btn.dataset.addTradeName;
+                const priceUsd = parseFloat(btn.dataset.addTradePrice || '0') || 0;
+                addToTradeBinder({ name: cardName, type: 'have', priceUsd });
+                showToast(`Added ${cardName} to trade binder!`);
+            });
+            delegateEventLocal(container, 'mouseenter', '[data-upgrade-hover]', (e, el) => showHoverPreview(e, el.dataset.upgradeHover));
+            delegateEventLocal(container, 'mouseleave', '[data-upgrade-hover]', () => hideHoverPreview());
         }
 
         function renderBuildCommanders() {
@@ -4421,20 +4548,20 @@
                 <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem;">
                     ${commandersList.map(cmd => {
                         const colorsStr = (cmd.colors || []).join('');
-                        const pips = (cmd.colors || []).map(c => `<span class="badge" style="font-size: 0.72rem; padding: 1px 5px; font-weight: 800;">${c}</span>`).join(' ') || '<span class="badge" style="font-size:0.7rem;">Colorless</span>';
+                        const pips = (cmd.colors || []).map(c => `<span class="badge" style="font-size: 0.72rem; padding: 1px 5px; font-weight: 800;">${escapeHtml(c)}</span>`).join(' ') || '<span class="badge" style="font-size:0.7rem;">Colorless</span>';
                         return `
                             <div style="background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 10px; padding: 1rem; display: flex; flex-direction: column; gap: 0.65rem;">
                                 <div style="display: flex; justify-content: space-between; align-items: flex-start;">
                                     <div>
-                                        <strong style="font-size: 0.95rem; cursor: pointer;" onmouseenter="showHoverPreview(event, '${escapeHtml(cmd.name)}')" onmouseleave="hideHoverPreview()">
-                                            ${cmd.name}
+                                        <strong style="font-size: 0.95rem; cursor: pointer;" data-cmdr-hover="${escapeHtml(cmd.name)}">
+                                            ${escapeHtml(cmd.name)}
                                         </strong>
-                                        <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 2px;">${cmd.type}</div>
+                                        <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 2px;">${escapeHtml(cmd.type)}</div>
                                     </div>
                                     <div style="display: flex; gap: 2px;">${pips}</div>
                                 </div>
                                 <div style="display: flex; gap: 0.4rem; margin-top: auto; padding-top: 0.4rem;">
-                                    <button type="button" class="main-btn" style="flex: 1; padding: 0.35rem 0.5rem; font-size: 0.75rem;" onclick="startBuildingAroundCommander('${escapeHtml(cmd.name)}', '${colorsStr}')">
+                                    <button type="button" class="main-btn" style="flex: 1; padding: 0.35rem 0.5rem; font-size: 0.75rem;" data-build-cmdr-name="${escapeHtml(cmd.name)}" data-build-cmdr-colors="${escapeHtml(colorsStr)}">
                                         <span>⚡ Build Around</span>
                                     </button>
                                 </div>
@@ -4443,6 +4570,11 @@
                     }).join('')}
                 </div>
             `;
+            delegateEventLocal(container, 'click', '[data-build-cmdr-name]', (_, btn) => {
+                startBuildingAroundCommander(btn.dataset.buildCmdrName, btn.dataset.buildCmdrColors);
+            });
+            delegateEventLocal(container, 'mouseenter', '[data-cmdr-hover]', (e, el) => showHoverPreview(e, el.dataset.cmdrHover));
+            delegateEventLocal(container, 'mouseleave', '[data-cmdr-hover]', () => hideHoverPreview());
         }
 
         function startBuildingAroundCommander(commanderName, colorsStr) {
@@ -5010,12 +5142,13 @@
             }, 500);
 
             try {
+                const authHeaders = await getProtectedAuthHeaders({
+                    'Content-Type': 'application/json',
+                    'Accept': 'text/event-stream'
+                });
                 let response = await fetch('/getCollectionInsights?stream=true', {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'text/event-stream'
-                    },
+                    headers: authHeaders,
                     body: JSON.stringify({
                         collectionId,
                         collectionData: collectionCsvData,
@@ -5024,12 +5157,9 @@
                 });
 
                 if (!response.ok) {
-                    response = await fetch('https://us-central1-commander-challenge.cloudfunctions.net/getCollectionInsights?stream=true', {
+                    response = await fetch(`${getFnUrlLocal('getCollectionInsights', 'https://us-central1-commander-challenge.cloudfunctions.net/getCollectionInsights')}?stream=true`, {
                         method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Accept': 'text/event-stream'
-                        },
+                        headers: authHeaders,
                         body: JSON.stringify({
                             collectionId,
                             collectionData: collectionCsvData,
@@ -5344,7 +5474,7 @@
 
                     const thumb = document.createElement('img');
                     thumb.className = 'crown-jewel-thumb';
-                    thumb.src = c.imageUrl;
+                    thumb.src = safeHttpUrlLocal(c.imageUrl, 'https://cards.scryfall.io/back.png');
                     thumb.alt = c.name;
                     thumb.loading = 'lazy';
                     thumb.onclick = (e) => openInScryfall(c.name, e);
@@ -5369,10 +5499,12 @@
                     metaRow.style.flexWrap = 'wrap';
                     metaRow.style.gap = '0.25rem';
 
-                    const rarityBadge = `<span class="badge badge-${c.rarity}">${c.rarity.toUpperCase()}</span>`;
-                    const setBadge = c.setCode ? `<span class="badge badge-code">${c.setCode}${c.collectorNumber ? ` #${c.collectorNumber}` : ''}</span>` : '';
+                    const safeRarity = escapeHtml(c.rarity || '');
+                    const safeRarityClass = String(c.rarity || '').replace(/[^a-zA-Z0-9_-]/g, '');
+                    const rarityBadge = `<span class="badge badge-${safeRarityClass}">${safeRarity.toUpperCase()}</span>`;
+                    const setBadge = c.setCode ? `<span class="badge badge-code">${escapeHtml(c.setCode)}${c.collectorNumber ? ` #${escapeHtml(c.collectorNumber)}` : ''}</span>` : '';
                     const finishBadge = renderFinishBadge(finish);
-                    const priceBadge = `<span style="font-weight: 800; color: #34d399; font-size: 1rem;">${curr}${unitPrice.toFixed(2)}</span>`;
+                    const priceBadge = `<span style="font-weight: 800; color: #34d399; font-size: 1rem;">${escapeHtml(curr)}${unitPrice.toFixed(2)}</span>`;
 
                     metaRow.innerHTML = `<div style="display: flex; gap: 0.35rem; align-items: center; flex-wrap: wrap;">${rarityBadge} ${setBadge} ${finishBadge}</div>${priceBadge}`;
 
@@ -5563,14 +5695,17 @@
                     itemDiv.innerHTML = `
                         <div style="min-width: 0; display: flex; align-items: center; gap: 0.4rem;">
                             <span style="font-size: 1rem;">${s.isOwned ? '✅' : '❌'}</span>
-                            <span style="font-weight: 600; font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${s.name}</span>
+                            <span style="font-weight: 600; font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(s.name)}</span>
                         </div>
                         <div style="text-align: right; white-space: nowrap; display: flex; align-items: center; gap: 0.35rem;">
-                            ${s.isOwned ? `<span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399; font-size: 0.75rem;">${s.owned}x</span>` : `<span class="badge" style="background: rgba(239, 68, 68, 0.15); color: #f87171; font-size: 0.75rem;">Missing</span>`}
-                            <button type="button" class="binder-quick-btn ${s.isOwned ? 'have-btn' : 'want-btn'}" style="padding: 0.15rem 0.45rem; font-size: 0.72rem;" onclick="addToTradeBinder('${s.name.replace(/'/g, "\\'")}', '', 0, '', '${s.isOwned ? 'have' : 'want'}')">${s.isOwned ? '+ Have' : '+ Want'}</button>
+                            ${s.isOwned ? `<span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399; font-size: 0.75rem;">${Number(s.owned) || 0}x</span>` : `<span class="badge" style="background: rgba(239, 68, 68, 0.15); color: #f87171; font-size: 0.75rem;">Missing</span>`}
+                            <button type="button" class="binder-quick-btn ${s.isOwned ? 'have-btn' : 'want-btn'}" style="padding: 0.15rem 0.45rem; font-size: 0.72rem;" data-staple-name="${escapeHtml(s.name)}" data-staple-type="${s.isOwned ? 'have' : 'want'}">${s.isOwned ? '+ Have' : '+ Want'}</button>
                         </div>
                     `;
                     staplesContainer.appendChild(itemDiv);
+                });
+                delegateEventLocal(staplesContainer, 'click', '[data-staple-name]', (_, btn) => {
+                    addToTradeBinder(btn.dataset.stapleName, '', 0, '', btn.dataset.stapleType);
                 });
             }
         }
@@ -5631,7 +5766,7 @@
                 loader.style.display = 'flex';
                 loader.innerHTML = `
                     <span class="spinner" style="width: 22px; height: 22px; border-width: 2.5px;"></span>
-                    <span style="font-weight: 700; font-size: 0.88rem; color: #f1f5f9;">${cleanName}</span>
+                    <span style="font-weight: 700; font-size: 0.88rem; color: #f1f5f9;">${escapeHtml(cleanName)}</span>
                 `;
             }
             img.style.display = 'none';
@@ -5662,7 +5797,7 @@
                 };
                 fallbackObj.onerror = () => {
                     if (activeHoverCardName === cleanName && loader) {
-                        loader.innerHTML = `<span>🃏 ${cleanName}</span><span style="font-size: 0.74rem; color: #f87171;">Preview not available</span>`;
+                        loader.innerHTML = `<span>🃏 ${escapeHtml(cleanName)}</span><span style="font-size: 0.74rem; color: #f87171;">Preview not available</span>`;
                     }
                 };
                 fallbackObj.src = fallbackUrl;
@@ -5789,8 +5924,9 @@
                 const compositeKey = deckNameQueue.shift();
                 try {
                     const [platform, rawId] = compositeKey.includes(':') ? compositeKey.split(':') : ['archidekt', compositeKey];
-                    const res = await fetch(`/getDeckName?id=${rawId}&platform=${platform}`, {
-                        headers: { 'Accept': 'application/json' }
+                    const authHeaders = await getProtectedAuthHeaders({ 'Accept': 'application/json' });
+                    const res = await fetch(`/getDeckName?id=${encodeURIComponent(rawId)}&platform=${encodeURIComponent(platform)}`, {
+                        headers: authHeaders
                     });
                     if (res.ok) {
                         const data = await res.json();
@@ -5927,9 +6063,12 @@
                 chip.innerHTML = `
                     <span>${platformIcon}</span>
                     <span class="chip-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</span>
-                    <button type="button" onclick="removeDeck('${escapeHtml(strId.replace(/'/g, "\\'"))}')" title="Remove Deck">&times;</button>
+                    <button type="button" data-remove-deck="${escapeHtml(strId)}" title="Remove Deck">&times;</button>
                 `;
                 container.appendChild(chip);
+            });
+            delegateEventLocal(container, 'click', '[data-remove-deck]', (_, btn) => {
+                removeDeck(btn.dataset.removeDeck);
             });
         }
 
@@ -6130,10 +6269,11 @@
 
         async function streamArchidektCollectionForComparator(collectionId) {
             let response = null;
+            const authHeaders = await getProtectedAuthHeaders({ 'Content-Type': 'application/json', 'Accept': 'text/event-stream' });
             try {
                 response = await fetch('/getCollectionInsights?stream=true', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
+                    headers: authHeaders,
                     body: JSON.stringify({ collectionId })
                 });
             } catch (e) {
@@ -6142,9 +6282,9 @@
 
             if (!response || !response.ok) {
                 try {
-                    response = await fetch('https://us-central1-commander-challenge.cloudfunctions.net/getCollectionInsights?stream=true', {
+                    response = await fetch(`${getFnUrlLocal('getCollectionInsights', 'https://us-central1-commander-challenge.cloudfunctions.net/getCollectionInsights')}?stream=true`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
+                        headers: authHeaders,
                         body: JSON.stringify({ collectionId })
                     });
                 } catch (e) {
@@ -6443,10 +6583,12 @@
 
             try {
                 let response;
+                const authHeaders = await getProtectedAuthHeaders({ 'Content-Type': 'application/json' });
+                const compareFallbackUrl = getFnUrlLocal('compareDecks', 'https://comparedecks-v3miuc3wbq-uc.a.run.app');
                 try {
                     response = await fetch('/compareDecks', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: authHeaders,
                         body: JSON.stringify(payload)
                     });
                     if (!response.ok && response.status !== 400) {
@@ -6454,9 +6596,9 @@
                     }
                 } catch (gatewayErr) {
                     console.warn("Primary /compareDecks route failed, falling back directly to Cloud Run...", gatewayErr);
-                    response = await fetch('https://comparedecks-v3miuc3wbq-uc.a.run.app', {
+                    response = await fetch(compareFallbackUrl, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: authHeaders,
                         body: JSON.stringify(payload)
                     });
                 }
@@ -6466,9 +6608,9 @@
                     data = await response.json();
                 } catch (parseError) {
                     console.warn("JSON parsing from primary route failed, retrying Cloud Run directly...");
-                    response = await fetch('https://comparedecks-v3miuc3wbq-uc.a.run.app', {
+                    response = await fetch(compareFallbackUrl, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: authHeaders,
                         body: JSON.stringify(payload)
                     });
                     data = await response.json();
@@ -6577,11 +6719,11 @@
                             <div class="deck-card-name-wrapper">
                                 <span>${platformIcon}</span>
                                 <span class="deck-platform-badge">${platformTag}</span>
-                                <span class="deck-card-title-text" title="${deck.name}">${deck.name}</span>
+                                <span class="deck-card-title-text" title="${escapeHtml(deck.name)}">${escapeHtml(deck.name)}</span>
                             </div>
                         </div>
                         <div class="deck-error-notice" style="margin-top: 0.5rem; padding: 0.65rem 0.85rem; border-radius: 8px; background: var(--status-missing-bg); border: 1px solid var(--status-missing-border); font-size: 0.83rem;">
-                            <div style="font-weight: 600; color: var(--status-missing);">⚠️ ${deck.error}</div>
+                            <div style="font-weight: 600; color: var(--status-missing);">⚠️ ${escapeHtml(deck.error)}</div>
                             ${is429 ? '<div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.25rem;">Archidekt temporarily rate-limited automated requests. Wait a few moments and click Scan again, or paste the text list.</div>' : ''}
                             <div style="margin-top: 0.4rem; display: flex; gap: 0.4rem; flex-wrap: wrap;">
                                 <button type="button" class="secondary-btn" style="font-size: 0.75rem; padding: 0.2rem 0.5rem;" onclick="event.stopPropagation(); runComparison();">🔄 Retry Scan</button>
@@ -6595,7 +6737,7 @@
                             <div class="deck-card-name-wrapper">
                                 <span>${platformIcon}</span>
                                 <span class="deck-platform-badge">${platformTag}</span>
-                                <span class="deck-card-title-text" title="${deck.name}">${deck.name}</span>
+                                <span class="deck-card-title-text" title="${escapeHtml(deck.name)}">${escapeHtml(deck.name)}</span>
                             </div>
                             <span class="deck-pct-badge">${deck.percentComplete}%</span>
                         </div>
@@ -6606,11 +6748,15 @@
                             <span class="deck-stat-pill deck-stat-owned">✅ ${deck.ownedCards} Owned</span>
                             <span class="deck-stat-pill deck-stat-missing">❌ ${deck.missingCards} Missing</span>
                             <span class="deck-stat-pill deck-stat-total">📄 ${deck.totalCards} Total</span>
-                            <span class="deck-stat-pill" style="cursor: pointer; background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);" onclick="event.stopPropagation(); openCrossDeckRecommendationsModal('${deck.id}')" title="Recommend cards to add to this deck that are in other entered decks">🔄 Cross-Deck</span>
+                            <span class="deck-stat-pill" style="cursor: pointer; background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);" data-cross-deck-id="${escapeHtml(deck.id)}" title="Recommend cards to add to this deck that are in other entered decks">🔄 Cross-Deck</span>
                         </div>
                     `;
                 }
                 grid.appendChild(card);
+            });
+            delegateEventLocal(grid, 'click', '[data-cross-deck-id]', (e, el) => {
+                e.stopPropagation();
+                openCrossDeckRecommendationsModal(el.dataset.crossDeckId);
             });
         }
 
@@ -6935,7 +7081,7 @@
                 const catTotal = catCards.reduce((acc, c) => acc + c.quantity, 0);
                 const catOwned = catCards.filter(c => c.status === 'owned').length;
                 headerLi.innerHTML = `
-                    <span>${catName} (${catTotal})</span>
+                    <span>${escapeHtml(catName)} (${catTotal})</span>
                     <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted);">${catOwned}/${catCards.length} Owned</span>
                 `;
                 ul.appendChild(headerLi);
@@ -7301,7 +7447,7 @@
             const isHidden = drawer.style.display === 'none';
             drawer.style.display = isHidden ? 'block' : 'none';
             if (isHidden) {
-                const saved = localStorage.getItem('gemini_api_key') || '';
+                const saved = getGeminiKeyLocal() || '';
                 const input = document.getElementById('geminiApiKeyInput');
                 if (input) input.value = saved;
                 updateAiApiKeyStatus();
@@ -7310,10 +7456,10 @@
 
         function updateAiApiKeyStatus() {
             const status = document.getElementById('geminiApiKeyStatus');
-            const saved = localStorage.getItem('gemini_api_key');
+            const saved = getGeminiKeyLocal();
             if (status) {
                 if (saved) {
-                    status.innerHTML = `<span style="color: #10b981; font-weight: 700;">✅ Custom API Key active (${saved.substring(0, 6)}...${saved.substring(saved.length - 4)}).</span>`;
+                    status.innerHTML = `<span style="color: #10b981; font-weight: 700;">✅ Custom API Key active (${escapeHtml(saved.substring(0, 6))}...${escapeHtml(saved.substring(saved.length - 4))}).</span>`;
                 } else {
                     status.textContent = 'Optional. If left blank, the server-configured API key is used.';
                 }
@@ -7323,11 +7469,10 @@
         function saveGeminiApiKey() {
             const input = document.getElementById('geminiApiKeyInput');
             const val = (input?.value || '').trim();
+            setGeminiKeyLocal(val);
             if (val) {
-                localStorage.setItem('gemini_api_key', val);
-                showToast("Gemini API key saved!");
+                showToast("Gemini API key saved (session only)!");
             } else {
-                localStorage.removeItem('gemini_api_key');
                 showToast("Cleared custom API key.");
             }
             updateAiApiKeyStatus();
@@ -7402,14 +7547,14 @@
             document.getElementById('aiModalDeckTitle').textContent = "Deck Improvement Assistant";
             document.getElementById('aiModalDeckSubtitle').textContent = `Evaluating against ${currentCollectionData.length} collection cards`;
 
-            const savedKey = localStorage.getItem('gemini_api_key') || '';
+            const savedKey = getGeminiKeyLocal() || '';
             const savedGoal = (targetDeck ? localStorage.getItem('archidekt_ai_goal_' + targetDeck.id) : '') || '';
 
             let deckOptionsHtml = '';
             currentDecksData.forEach(d => {
                 if (d.error) return;
                 const isSelected = String(d.id) === String(activeAiDeckId) ? 'selected' : '';
-                deckOptionsHtml += `<option value="${d.id}" ${isSelected}>${d.name} (${d.ownedCards}/${d.totalCards} cards - ${d.percentComplete}%)</option>`;
+                deckOptionsHtml += `<option value="${escapeHtml(d.id)}" ${isSelected}>${escapeHtml(d.name)} (${Number(d.ownedCards) || 0}/${Number(d.totalCards) || 0} cards - ${Number(d.percentComplete) || 0}%)</option>`;
             });
 
             bodyEl.innerHTML = `
@@ -7425,8 +7570,8 @@
                         </select>
                         <div id="aiDeckPickerStats" style="margin-top: 0.65rem; font-size: 0.84rem; color: var(--text-muted); display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
                             ${targetDeck && targetDeck.commander ? `<span style="display: inline-flex; align-items: center; gap: 0.3rem; background: rgba(168, 85, 247, 0.15); border: 1px solid rgba(168, 85, 247, 0.35); padding: 0.15rem 0.55rem; border-radius: 6px; font-weight: 700; color: #c084fc;">👑 ${escapeHtml(targetDeck.commander)}</span> • ` : ''}
-                            <span>✅ ${targetDeck ? targetDeck.ownedCards : 0} Owned</span> • 
-                            <span>❌ ${targetDeck ? targetDeck.missingCards : 0} Missing</span> • 
+                            <span>✅ ${targetDeck ? Number(targetDeck.ownedCards) || 0 : 0} Owned</span> • 
+                            <span>❌ ${targetDeck ? Number(targetDeck.missingCards) || 0 : 0} Missing</span> • 
                             <span>📦 ${currentCollectionData.length} Collection Cards Pool</span>
                         </div>
                     </div>
@@ -7439,7 +7584,7 @@
                             </label>
                             <span style="font-size: 0.76rem; color: #a855f7; font-weight: 700;">Custom AI Directive</span>
                         </div>
-                        <input type="text" id="aiDeckGoalInput" value="${savedGoal}" placeholder="e.g. Keep budget casual, focus on sacrifice synergy, lower mana curve, power bracket 6-7..." style="width: 100%; font-size: 0.9rem; padding: 0.6rem 0.85rem; background: var(--card-bg); color: var(--text-color); border: 1px solid var(--border-color); border-radius: 8px;" oninput="onAiDeckGoalInput(this.value)">
+                        <input type="text" id="aiDeckGoalInput" value="${escapeHtml(savedGoal)}" placeholder="e.g. Keep budget casual, focus on sacrifice synergy, lower mana curve, power bracket 6-7..." style="width: 100%; font-size: 0.9rem; padding: 0.6rem 0.85rem; background: var(--card-bg); color: var(--text-color); border: 1px solid var(--border-color); border-radius: 8px;" oninput="onAiDeckGoalInput(this.value)">
                         
                         <!-- Quick Goal Presets -->
                         <div style="margin-top: 0.65rem; display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;">
@@ -7462,12 +7607,12 @@
                             <label style="font-weight: 800; font-size: 0.95rem; margin: 0; display: flex; align-items: center; gap: 0.4rem;">
                                 <span>🔑</span> 3. Gemini API Key (Optional):
                             </label>
-                            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style="font-size: 0.82rem; color: #a855f7; text-decoration: none; font-weight: 700;">
+                            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" style="font-size: 0.82rem; color: #a855f7; text-decoration: none; font-weight: 700;">
                                 Get Free Key ↗
                             </a>
                         </div>
                         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                            <input type="password" id="aiApiKeyField" value="${savedKey}" placeholder="Optional: Paste Gemini key for AI commentary..." style="flex: 1; min-width: 220px; font-size: 0.9rem; padding: 0.55rem 0.85rem;" oninput="onAiApiKeyInput(this.value)">
+                            <input type="password" id="aiApiKeyField" value="${escapeHtml(savedKey)}" placeholder="Optional: Paste Gemini key for AI commentary..." style="flex: 1; min-width: 220px; font-size: 0.9rem; padding: 0.55rem 0.85rem;" oninput="onAiApiKeyInput(this.value)">
                             <button type="button" class="secondary-btn" onclick="toggleApiKeyVisibility()" style="padding: 0.55rem 0.85rem; font-size: 0.85rem;" id="btnToggleKeyVis">👁️ Show</button>
                         </div>
                         <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.55rem; line-height: 1.45;">
@@ -7524,12 +7669,7 @@
         }
 
         function onAiApiKeyInput(val) {
-            const trimmed = (val || '').trim();
-            if (trimmed) {
-                localStorage.setItem('gemini_api_key', trimmed);
-            } else {
-                localStorage.removeItem('gemini_api_key');
-            }
+            setGeminiKeyLocal(val);
         }
 
         function toggleApiKeyVisibility() {
@@ -7559,10 +7699,10 @@
                 }
 
                 const keyInput = document.getElementById('aiApiKeyField');
-                const enteredKey = (keyInput?.value || '').trim() || localStorage.getItem('gemini_api_key') || '';
+                const enteredKey = (keyInput?.value || '').trim() || getGeminiKeyLocal() || '';
 
                 if (enteredKey) {
-                    localStorage.setItem('gemini_api_key', enteredKey);
+                    setGeminiKeyLocal(enteredKey);
                 }
 
                 const targetDeck = currentDecksData.find(d => String(d.id) === String(activeAiDeckId));
@@ -7656,7 +7796,7 @@
                     <div style="padding: 2.5rem 1.5rem; text-align: center; color: var(--status-missing);">
                         <div style="font-size: 2rem; margin-bottom: 0.5rem;">⚠️</div>
                         <div style="font-weight: 700; font-size: 1.1rem;">Unable to analyze this deck.</div>
-                        <div style="font-size: 0.88rem; color: var(--text-muted); margin-top: 0.25rem;">${targetDeck ? targetDeck.error : 'Deck data not found.'}</div>
+                        <div style="font-size: 0.88rem; color: var(--text-muted); margin-top: 0.25rem;">${targetDeck ? escapeHtml(targetDeck.error) : 'Deck data not found.'}</div>
                     </div>`;
                 return;
             }
@@ -7725,12 +7865,13 @@
                 });
             }, 300);
 
-            const savedApiKey = localStorage.getItem('gemini_api_key') || undefined;
+            const savedApiKey = getGeminiKeyLocal() || undefined;
 
             try {
+                const authHeaders = await getProtectedAuthHeaders({ 'Content-Type': 'application/json' });
                 let response = await fetch('/suggestImprovements', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: authHeaders,
                     body: JSON.stringify({
                         deck: targetDeck,
                         collection: currentCollectionData,
@@ -7742,9 +7883,9 @@
                 // Fallback to direct cloud function endpoint if hosting rewrite is pending
                 if (response.status === 404 || response.status === 502 || response.status === 504) {
                     console.warn("Hosting rewrite unavailable, falling back to direct cloud function URL...");
-                    response = await fetch('https://us-central1-commander-challenge.cloudfunctions.net/suggestImprovements', {
+                    response = await fetch(getFnUrlLocal('suggestImprovements', 'https://us-central1-commander-challenge.cloudfunctions.net/suggestImprovements'), {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: authHeaders,
                         body: JSON.stringify({
                             deck: targetDeck,
                             collection: currentCollectionData,
@@ -7792,7 +7933,7 @@
                     <div style="font-size: 2.5rem; margin-bottom: 0.75rem;">⚠️</div>
                     <div style="font-weight: 800; font-size: 1.15rem; color: var(--status-missing); margin-bottom: 0.5rem;">AI Optimization Notice</div>
                     <div style="font-size: 0.9rem; color: var(--text-color); max-width: 500px; margin: 0 auto 1.5rem auto; line-height: 1.5;">
-                        ${errMsg}
+                        ${escapeHtml(errMsg)}
                     </div>
                     <div style="display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap;">
                         <button type="button" class="secondary-btn" onclick="renderAiSetupScreen()" style="font-weight: 700; padding: 0.5rem 1.2rem;">
@@ -7824,7 +7965,7 @@
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.6rem;">
                         <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
                             <span style="font-weight: 800; font-size: 0.95rem; color: #c084fc; text-transform: uppercase; letter-spacing: 0.04em;">
-                                🎯 Archetype: ${analysis.deckArchetype || 'Custom Strategy'}
+                                🎯 Archetype: ${escapeHtml(analysis.deckArchetype || 'Custom Strategy')}
                             </span>
                             ${engineBadge}
                         </div>
@@ -7834,9 +7975,9 @@
                             ${hasUpgrades ? `<button type="button" class="secondary-btn" onclick="copyAllAiSwaps()" style="padding: 0.25rem 0.65rem; font-size: 0.8rem;" title="Copy all suggested adds & cuts">📋 Copy Swaps</button>` : ''}
                         </div>
                     </div>
-                    ${activeAiDeckGoal ? `<div style="display: inline-flex; align-items: center; gap: 0.35rem; background: rgba(168, 85, 247, 0.15); border: 1px solid rgba(168, 85, 247, 0.3); border-radius: 20px; padding: 0.2rem 0.65rem; font-size: 0.78rem; color: #c084fc; font-weight: 700; margin-bottom: 0.6rem;"><span>🎯 Stated Aim:</span> "${activeAiDeckGoal}"</div>` : ''}
+                    ${activeAiDeckGoal ? `<div style="display: inline-flex; align-items: center; gap: 0.35rem; background: rgba(168, 85, 247, 0.15); border: 1px solid rgba(168, 85, 247, 0.3); border-radius: 20px; padding: 0.2rem 0.65rem; font-size: 0.78rem; color: #c084fc; font-weight: 700; margin-bottom: 0.6rem;"><span>🎯 Stated Aim:</span> "${escapeHtml(activeAiDeckGoal)}"</div>` : ''}
                     <div style="font-size: 0.92rem; line-height: 1.55; color: var(--text-color);">
-                        ${analysis.overallAssessment || 'Deck analysis complete.'}
+                        ${escapeHtml(analysis.overallAssessment || 'Deck analysis complete.')}
                     </div>
                 </div>`;
 
@@ -7847,7 +7988,7 @@
                         <div style="font-size: 3rem; margin-bottom: 0.75rem;">🎉</div>
                         <h4 style="margin: 0 0 0.5rem 0; font-size: 1.3rem; font-weight: 800; color: #34d399;">No Improvements Needed!</h4>
                         <p style="margin: 0 auto 1.5rem auto; max-width: 580px; font-size: 0.92rem; color: var(--text-color); line-height: 1.55;">
-                            ${analysis.noImprovementsReason || 'All available cards in your collection were evaluated, and your decklist is already running an optimal configuration with your current pool.'}
+                            ${escapeHtml(analysis.noImprovementsReason || 'All available cards in your collection were evaluated, and your decklist is already running an optimal configuration with your current pool.')}
                         </p>
                         <button type="button" class="secondary-btn" onclick="renderAiSetupScreen()" style="padding: 0.5rem 1.25rem; font-weight: 700; margin: 0 auto;">
                             🎯 Choose Another Deck
@@ -7880,26 +8021,26 @@
                         <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.5rem;">
                             <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
                                 <span style="background: rgba(16, 185, 129, 0.2); color: #34d399; font-weight: 800; font-size: 0.82rem; padding: 0.2rem 0.5rem; border-radius: 6px; border: 1px solid rgba(16, 185, 129, 0.4);">+ ADD</span>
-                                <span class="card-name" style="font-size: 1.08rem; font-weight: 800;" onclick="openInScryfall('${sug.addCardName.replace(/'/g, "\\'")}', event)" onmouseenter="bindHoverName(this, '${sug.addCardName.replace(/'/g, "\\'")}')" title="Click to view on Scryfall • Hover to preview card">${sug.addCardName} <span style="font-size: 0.75rem; color: #a855f7; opacity: 0.85;">↗</span></span>
+                                <span class="card-name" style="font-size: 1.08rem; font-weight: 800;" data-scryfall-card="${escapeHtml(sug.addCardName)}" data-hover-card="${escapeHtml(sug.addCardName)}" title="Click to view on Scryfall • Hover to preview card">${escapeHtml(sug.addCardName)} <span style="font-size: 0.75rem; color: #a855f7; opacity: 0.85;">↗</span></span>
                             </div>
                             <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
                                 ${sug.cmdrSynergyBadge ? `<span class="badge" style="background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.38); color: #fbbf24; font-weight: 700;">${escapeHtml(sug.cmdrSynergyBadge)}</span>` : ''}
-                                ${sug.category ? `<span class="badge" style="background: var(--card-hover); color: var(--text-color);">${sug.category}</span>` : ''}
+                                ${sug.category ? `<span class="badge" style="background: var(--card-hover); color: var(--text-color);">${escapeHtml(sug.category)}</span>` : ''}
                                 <span class="ai-impact-badge ${impactClass}">${impactLabel}</span>
                             </div>
                         </div>
 
                         <!-- Why Add Description -->
                         <div style="margin-top: 0.75rem; font-size: 0.9rem; line-height: 1.55; color: var(--text-color);">
-                            <strong>Why it improves the deck:</strong> ${sug.whyAdd}
+                            <strong>Why it improves the deck:</strong> ${escapeHtml(sug.whyAdd)}
                         </div>
 
                         <!-- Swap Recommendation Toggle Button -->
                         <div style="margin-top: 0.85rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-                            <button type="button" class="secondary-btn" id="btnSwapToggle_${idx}" onclick="toggleAiSwapView(${idx})" style="font-weight: 700; font-size: 0.82rem; padding: 0.35rem 0.75rem; border-color: rgba(168, 85, 247, 0.4); color: #c084fc; background: rgba(168, 85, 247, 0.08);">
-                                🔄 Recommended Swap: Cut "${sug.recommendedCut || 'Card'}" ▾
+                            <button type="button" class="secondary-btn" id="btnSwapToggle_${idx}" data-swap-toggle-idx="${idx}" style="font-weight: 700; font-size: 0.82rem; padding: 0.35rem 0.75rem; border-color: rgba(168, 85, 247, 0.4); color: #c084fc; background: rgba(168, 85, 247, 0.08);">
+                                🔄 Recommended Swap: Cut "${escapeHtml(sug.recommendedCut || 'Card')}" ▾
                             </button>
-                            <span style="font-size: 0.78rem; color: var(--text-muted);">${sug.available ? `${sug.available} unused copy available` : 'Unused in other decks'}</span>
+                            <span style="font-size: 0.78rem; color: var(--text-muted);">${sug.available ? `${Number(sug.available)} unused copy available` : 'Unused in other decks'}</span>
                         </div>
 
                         <!-- Expandable Swap Block -->
@@ -7908,7 +8049,7 @@
                                 <!-- + ADD Card Box -->
                                 <div class="ai-card-pill-add">
                                     <div style="font-size: 0.75rem; font-weight: 800; color: #34d399; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.25rem;">+ Add into Deck</div>
-                                    <div class="card-name" style="font-weight: 700; font-size: 0.95rem;" onclick="openInScryfall('${sug.addCardName.replace(/'/g, "\\'")}', event)" onmouseenter="bindHoverName(this, '${sug.addCardName.replace(/'/g, "\\'")}')" title="Click to view on Scryfall • Hover to preview card">${sug.addCardName} ↗</div>
+                                    <div class="card-name" style="font-weight: 700; font-size: 0.95rem;" data-scryfall-card="${escapeHtml(sug.addCardName)}" data-hover-card="${escapeHtml(sug.addCardName)}" title="Click to view on Scryfall • Hover to preview card">${escapeHtml(sug.addCardName)} ↗</div>
                                 </div>
 
                                 <!-- Swap Arrow -->
@@ -7919,20 +8060,20 @@
                                 <!-- ↔ CUT Card Box -->
                                 <div class="ai-card-pill-cut">
                                     <div style="font-size: 0.75rem; font-weight: 800; color: #f87171; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.25rem;">↔ Cut from Deck</div>
-                                    <div class="card-name" style="font-weight: 700; font-size: 0.95rem; color: #fca5a5;" onclick="openInScryfall('${sug.recommendedCut.replace(/'/g, "\\'")}', event)" onmouseenter="bindHoverName(this, '${sug.recommendedCut.replace(/'/g, "\\'")}')" title="Click to view on Scryfall • Hover to preview card">${sug.recommendedCut} ↗</div>
+                                    <div class="card-name" style="font-weight: 700; font-size: 0.95rem; color: #fca5a5;" data-scryfall-card="${escapeHtml(sug.recommendedCut)}" data-hover-card="${escapeHtml(sug.recommendedCut)}" title="Click to view on Scryfall • Hover to preview card">${escapeHtml(sug.recommendedCut)} ↗</div>
                                 </div>
                             </div>
 
                             <!-- Why This Swap Is Better -->
                             <div class="ai-rationale-box">
-                                <strong>Why this swap is an upgrade:</strong> ${sug.whySwap}
+                                <strong>Why this swap is an upgrade:</strong> ${escapeHtml(sug.whySwap)}
                             </div>
 
                             <!-- Alternative Cuts -->
                             ${sug.alternativeCuts && sug.alternativeCuts.length > 0 ? `
                                 <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.35rem; display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
                                     <span>Alternative cuts:</span>
-                                    ${sug.alternativeCuts.map(alt => `<span class="badge" style="cursor: pointer;" onclick="openInScryfall('${alt.replace(/'/g, "\\'")}', event)" onmouseenter="bindHoverName(this, '${alt.replace(/'/g, "\\'")}')" title="Click to view on Scryfall • Hover to preview card">${alt} ↗</span>`).join('')}
+                                    ${sug.alternativeCuts.map(alt => `<span class="badge" style="cursor: pointer;" data-scryfall-card="${escapeHtml(alt)}" data-hover-card="${escapeHtml(alt)}" title="Click to view on Scryfall • Hover to preview card">${escapeHtml(alt)} ↗</span>`).join('')}
                                 </div>
                             ` : ''}
                         </div>
@@ -7941,6 +8082,9 @@
             html += '</div>';
 
             bodyEl.innerHTML = html;
+            delegateEventLocal(bodyEl, 'click', '[data-scryfall-card]', (e, el) => openInScryfall(el.dataset.scryfallCard, e));
+            delegateEventLocal(bodyEl, 'mouseenter', '[data-hover-card]', (_, el) => bindHoverName(el, el.dataset.hoverCard));
+            delegateEventLocal(bodyEl, 'click', '[data-swap-toggle-idx]', (_, el) => toggleAiSwapView(Number(el.dataset.swapToggleIdx)));
         }
 
         function toggleAiSwapView(idx) {
@@ -7949,7 +8093,7 @@
             if (!box || !btn) return;
             const isHidden = box.style.display === 'none';
             box.style.display = isHidden ? 'block' : 'none';
-            btn.innerHTML = `🔄 Recommended Swap: Cut "${(currentAiAnalysis?.suggestions?.[idx]?.recommendedCut || 'Card')}" ${isHidden ? '▾' : '▸'}`;
+            btn.textContent = `🔄 Recommended Swap: Cut "${(currentAiAnalysis?.suggestions?.[idx]?.recommendedCut || 'Card')}" ${isHidden ? '▾' : '▸'}`;
         }
 
         function copyCardText(name, event) {
@@ -8505,7 +8649,7 @@
             currentDecksData.forEach(d => {
                 if (d.error) return;
                 const isSelected = String(d.id) === String(activeCrossDeckDeckId) ? 'selected' : '';
-                deckOptionsHtml += `<option value="${d.id}" ${isSelected}>${d.name} (${d.ownedCards}/${d.totalCards} cards - ${d.percentComplete}%)</option>`;
+                deckOptionsHtml += `<option value="${escapeHtml(d.id)}" ${isSelected}>${escapeHtml(d.name)} (${Number(d.ownedCards) || 0}/${Number(d.totalCards) || 0} cards - ${Number(d.percentComplete) || 0}%)</option>`;
             });
 
             if (!result || !result.success) {
@@ -8521,7 +8665,7 @@
                         </div>
                         <div style="padding: 2.5rem 1.5rem; text-align: center; color: var(--text-muted); background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 12px;">
                             <div style="font-size: 2.5rem; margin-bottom: 0.75rem;">🎴</div>
-                            <h4 style="margin: 0 0 0.5rem 0; font-size: 1.15rem; font-weight: 800; color: var(--text-color);">${result ? result.message : 'No recommendations available.'}</h4>
+                            <h4 style="margin: 0 0 0.5rem 0; font-size: 1.15rem; font-weight: 800; color: var(--text-color);">${result ? escapeHtml(result.message) : 'No recommendations available.'}</h4>
                             <p style="font-size: 0.88rem; max-width: 440px; margin: 0 auto; line-height: 1.5;">
                                 Enter at least 2 decks into the comparator (e.g. paste URLs or decklists) to analyze shared cards and cross-deck additions!
                             </p>
@@ -8546,18 +8690,18 @@
                     </div>`;
             } else {
                 cards.forEach(card => {
-                    const cleanNameEsc = (card.name || '').replace(/'/g, "\\'");
+                    const safeCardNameAttr = escapeHtml(card.name || '');
                     const sourceDecksTags = card.sourceDecks.map(s => `
-                        <span class="source-deck-tag" title="Present in ${s.name} (${s.quantity}x)">
-                            <span>🎴</span> ${s.name} (${s.quantity}x)
+                        <span class="source-deck-tag" title="Present in ${escapeHtml(s.name)} (${Number(s.quantity) || 1}x)">
+                            <span>🎴</span> ${escapeHtml(s.name)} (${Number(s.quantity) || 1}x)
                         </span>
                     `).join('');
 
                     const spareBadge = card.spareInCollection > 0
-                        ? `<span class="spare-ready-badge"><span>🟢</span> ${card.spareInCollection} Spare in Collection</span>`
-                        : `<span class="in-use-badge"><span>🟡</span> In Use (${card.owned} owned / ${card.inDecks} in decks)</span>`;
+                        ? `<span class="spare-ready-badge"><span>🟢</span> ${Number(card.spareInCollection)} Spare in Collection</span>`
+                        : `<span class="in-use-badge"><span>🟡</span> In Use (${Number(card.owned) || 0} owned / ${Number(card.inDecks) || 0} in decks)</span>`;
 
-                    const manaCostDisplay = card.manaCost ? `<span style="font-family: monospace; font-size: 0.85rem; color: #38bdf8; margin-left: 0.4rem;">${card.manaCost}</span>` : '';
+                    const manaCostDisplay = card.manaCost ? `<span style="font-family: monospace; font-size: 0.85rem; color: #38bdf8; margin-left: 0.4rem;">${escapeHtml(card.manaCost)}</span>` : '';
                     const priceDisplay = card.price ? `<span style="font-size: 0.8rem; color: #34d399; font-weight: 700; margin-left: 0.4rem;">$${Number(card.price).toFixed(2)}</span>` : '';
 
                     cardsListHtml += `
@@ -8566,23 +8710,23 @@
                                 <div style="display: flex; flex-direction: column; gap: 0.3rem; flex: 1; min-width: 240px;">
                                     <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
                                         <span class="card-name" style="font-size: 1.05rem; font-weight: 800; color: #f1f5f9; cursor: pointer;"
-                                            onclick="openInScryfall('${cleanNameEsc}', event)"
-                                            onmouseenter="bindHoverName(this, '${cleanNameEsc}')"
+                                            data-scryfall-card="${safeCardNameAttr}"
+                                            data-hover-card="${safeCardNameAttr}"
                                             title="Click to view on Scryfall • Hover to preview">
-                                            ${card.name} ↗
+                                            ${safeCardNameAttr} ↗
                                         </span>
                                         ${manaCostDisplay}
-                                        <span class="cross-deck-role-badge">⚡ ${card.primaryRole}</span>
+                                        <span class="cross-deck-role-badge">⚡ ${escapeHtml(card.primaryRole)}</span>
                                         ${priceDisplay}
                                     </div>
                                     <div style="font-size: 0.82rem; color: var(--text-muted); display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                                        <span>${card.typeLine}</span> • 
-                                        <span>EDHREC Rank #${card.edhrecRank < 900000 ? card.edhrecRank : 'N/A'}</span>
+                                        <span>${escapeHtml(card.typeLine)}</span> • 
+                                        <span>EDHREC Rank #${card.edhrecRank < 900000 ? Number(card.edhrecRank) : 'N/A'}</span>
                                     </div>
                                 </div>
                                 <div style="display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center;">
-                                    <button type="button" class="secondary-btn" style="padding: 0.3rem 0.65rem; font-size: 0.78rem;" onclick="copyCardNameToClipboard('${cleanNameEsc}')" title="Copy card name">📋 Copy</button>
-                                    <button type="button" class="secondary-btn" style="padding: 0.3rem 0.65rem; font-size: 0.78rem; border-color: rgba(16, 185, 129, 0.4); color: #34d399;" onclick="addCrossDeckCardToWants('${cleanNameEsc}', ${card.price || 0.5})" title="Add to Trade Binder wishlist">➕ Want List</button>
+                                    <button type="button" class="secondary-btn" style="padding: 0.3rem 0.65rem; font-size: 0.78rem;" data-copy-card-name="${safeCardNameAttr}" title="Copy card name">📋 Copy</button>
+                                    <button type="button" class="secondary-btn" style="padding: 0.3rem 0.65rem; font-size: 0.78rem; border-color: rgba(16, 185, 129, 0.4); color: #34d399;" data-want-card-name="${safeCardNameAttr}" data-want-card-price="${Number(card.price) || 0.5}" title="Add to Trade Binder wishlist">➕ Want List</button>
                                 </div>
                             </div>
 
@@ -8593,7 +8737,7 @@
                             </div>
 
                             <div style="font-size: 0.86rem; color: #cbd5e1; line-height: 1.45; background: rgba(255, 255, 255, 0.025); border-left: 3px solid #38bdf8; padding: 0.5rem 0.75rem; border-radius: 0 6px 6px 0;">
-                                💡 ${card.reason}
+                                💡 ${escapeHtml(card.reason)}
                             </div>
                         </div>
                     `;
@@ -8622,10 +8766,10 @@
                         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.6rem;">
                             <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
                                 <span style="font-weight: 800; font-size: 0.95rem; color: #38bdf8;">
-                                    ⚡ Cross-Deck Analysis for ${result.targetDeck.name}
+                                    ⚡ Cross-Deck Analysis for ${escapeHtml(result.targetDeck.name)}
                                 </span>
                                 <span style="font-size: 0.82rem; color: var(--text-muted);">
-                                    (${result.targetDeck.colors.join('/') || 'Colorless'} Identity)
+                                    (${escapeHtml(result.targetDeck.colors.join('/') || 'Colorless')} Identity)
                                 </span>
                             </div>
                             <div style="font-size: 0.84rem; font-weight: 700; display: flex; gap: 0.6rem; flex-wrap: wrap;">
@@ -8658,7 +8802,7 @@
                         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
                             <div class="search-bar-wrapper" style="flex: 1; min-width: 180px;">
                                 <span class="search-bar-icon">🔍</span>
-                                <input type="text" id="crossDeckSearchInput" class="search-bar-input" value="${activeCrossDeckSearch}" placeholder="Filter by card name, type, or deck..." oninput="onCrossDeckSearchInput(this.value)">
+                                <input type="text" id="crossDeckSearchInput" class="search-bar-input" value="${escapeHtml(activeCrossDeckSearch)}" placeholder="Filter by card name, type, or deck..." oninput="onCrossDeckSearchInput(this.value)">
                                 ${activeCrossDeckSearch ? '<button type="button" class="search-clear-btn" style="display: flex;" onclick="clearCrossDeckSearch()">✖</button>' : ''}
                             </div>
 
@@ -8699,6 +8843,10 @@
                     </div>
                 </div>
             `;
+            delegateEventLocal(bodyEl, 'click', '[data-scryfall-card]', (e, el) => openInScryfall(el.dataset.scryfallCard, e));
+            delegateEventLocal(bodyEl, 'mouseenter', '[data-hover-card]', (_, el) => bindHoverName(el, el.dataset.hoverCard));
+            delegateEventLocal(bodyEl, 'click', '[data-copy-card-name]', (_, btn) => copyCardNameToClipboard(btn.dataset.copyCardName));
+            delegateEventLocal(bodyEl, 'click', '[data-want-card-name]', (_, btn) => addCrossDeckCardToWants(btn.dataset.wantCardName, parseFloat(btn.dataset.wantCardPrice || '0.5') || 0.5));
         }
 
         function copyAllCrossDeckRecommendations() {
@@ -9021,7 +9169,9 @@
                     res = await fetch('https://api.scryfall.com/sets');
                 } else {
                     try {
-                        res = await fetch('/getSets');
+                        res = await fetch('/getSets', {
+                            headers: await getProtectedAuthHeaders({})
+                        });
                     } catch (e) {
                         res = null;
                     }
@@ -9075,8 +9225,9 @@
                 item.className = 'autocomplete-item';
                 item.onclick = () => selectSet(setObj);
 
-                const iconHtml = setObj.icon_svg_uri
-                    ? `<img class="set-icon-img" src="${setObj.icon_svg_uri}" alt="${setObj.code}" onerror="this.style.display='none'">`
+                const safeIconUri = setObj.icon_svg_uri ? safeHttpUrlLocal(setObj.icon_svg_uri, '') : '';
+                const iconHtml = safeIconUri
+                    ? `<img class="set-icon-img" src="${escapeHtml(safeIconUri)}" alt="${escapeHtml(setObj.code)}" onerror="this.style.display='none'">`
                     : '<span style="font-size: 1.1rem;">📦</span>';
 
                 const year = setObj.released_at ? setObj.released_at.substring(0, 4) : '';
@@ -9087,11 +9238,11 @@
                     <div class="set-item-left">
                         ${iconHtml}
                         <div>
-                            <div class="set-item-name">${setObj.name}</div>
-                            ${meta ? `<div class="set-item-details">${meta}</div>` : ''}
+                            <div class="set-item-name">${escapeHtml(setObj.name)}</div>
+                            ${meta ? `<div class="set-item-details">${escapeHtml(meta)}</div>` : ''}
                         </div>
                     </div>
-                    <span class="badge badge-code">${setObj.code.toUpperCase()}</span>
+                    <span class="badge badge-code">${escapeHtml((setObj.code || '').toUpperCase())}</span>
                 `;
                 dropdown.appendChild(item);
             });
@@ -9355,15 +9506,16 @@
                         // Try direct Cloud Function endpoint if Firebase Hosting rewrite hit gateway timeout
                         const endpoint = (attempt === 1)
                             ? '/checkSetProgress'
-                            : 'https://us-central1-commander-challenge.cloudfunctions.net/checkSetProgress';
+                            : getFnUrlLocal('checkSetProgress', 'https://us-central1-commander-challenge.cloudfunctions.net/checkSetProgress');
 
                         if (attempt > 1 && btn) {
                             btn.innerHTML = '<span class="spinner"></span> Loading set results...';
                         }
 
+                        const authHeaders = await getProtectedAuthHeaders({ 'Content-Type': 'application/json' });
                         let response = await fetch(endpoint, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: authHeaders,
                             body: JSON.stringify({
                                 collectionId,
                                 collectionData: validCollectionData,
@@ -9477,7 +9629,7 @@
             document.getElementById('dashSetBadge').textContent = (setInfo.code || selectedSet.code).toUpperCase();
             const iconEl = document.getElementById('dashSetIcon');
             if (setInfo.icon_svg_uri || selectedSet.icon_svg_uri) {
-                iconEl.src = setInfo.icon_svg_uri || selectedSet.icon_svg_uri;
+                iconEl.src = safeHttpUrlLocal(setInfo.icon_svg_uri || selectedSet.icon_svg_uri, '');
                 iconEl.style.display = 'inline-block';
             } else {
                 iconEl.style.display = 'none';
@@ -9667,7 +9819,9 @@
                 metaSpan.style.flexWrap = 'wrap';
                 metaSpan.style.marginTop = '0.2rem';
 
-                const rarityBadge = `<span class="badge badge-${c.rarity}">${c.rarity.toUpperCase()}</span>`;
+                const safeRarity = escapeHtml(c.rarity || '');
+                const safeRarityClass = String(c.rarity || '').replace(/[^a-zA-Z0-9_-]/g, '');
+                const rarityBadge = `<span class="badge badge-${safeRarityClass}">${safeRarity.toUpperCase()}</span>`;
 
                 // Render finish badges: if user owns multiple finishes (e.g. 1 Normal and 1 Foil), render BOTH!
                 let finishBadgesHtml = '';
@@ -9681,23 +9835,26 @@
                     finishBadgesHtml = renderFinishBadge(activeFinish);
                 }
 
-                const mana = c.mana_cost ? `<span style="color: var(--text-muted); font-size: 0.82rem;">${c.mana_cost}</span>` : '';
-                const typeText = `<span style="color: var(--text-muted); font-size: 0.82rem;">${c.type_line}</span>`;
+                const mana = c.mana_cost ? `<span style="color: var(--text-muted); font-size: 0.82rem;">${escapeHtml(c.mana_cost)}</span>` : '';
+                const typeText = `<span style="color: var(--text-muted); font-size: 0.82rem;">${escapeHtml(c.type_line)}</span>`;
+
+                const safeOtherEditions = otherEditionsSummary ? escapeHtml(otherEditionsSummary) : '';
+                const safeSameSetVariants = sameSetVariantsSummary ? escapeHtml(sameSetVariantsSummary) : '';
 
                 let editionPill = '';
                 if (isCollected) {
                     if (isReprintFromOtherSet) {
-                        editionPill = `<span class="badge" style="background: rgba(56, 189, 248, 0.12); color: #38bdf8; font-size: 0.74rem; border: 1px solid rgba(56, 189, 248, 0.3);">Reprint: 0x this set • ${otherSetsCount}x other${otherEditionsSummary ? ' (' + otherEditionsSummary + ')' : ''}</span>`;
+                        editionPill = `<span class="badge" style="background: rgba(56, 189, 248, 0.12); color: #38bdf8; font-size: 0.74rem; border: 1px solid rgba(56, 189, 248, 0.3);">Reprint: 0x this set • ${otherSetsCount}x other${safeOtherEditions ? ' (' + safeOtherEditions + ')' : ''}</span>`;
                     } else {
-                        if (sameSetVariantsSummary) {
-                            editionPill += `<span class="badge" style="background: rgba(168, 85, 247, 0.12); color: #c084fc; font-size: 0.72rem; border: 1px solid rgba(168, 85, 247, 0.3);" title="You also own another printing/variant of this card in this set">🎨 Also in set: ${sameSetVariantsSummary}</span> `;
+                        if (safeSameSetVariants) {
+                            editionPill += `<span class="badge" style="background: rgba(168, 85, 247, 0.12); color: #c084fc; font-size: 0.72rem; border: 1px solid rgba(168, 85, 247, 0.3);" title="You also own another printing/variant of this card in this set">🎨 Also in set: ${safeSameSetVariants}</span> `;
                         }
                         if (otherSetsCount > 0) {
-                            editionPill += `<span class="badge" style="background: rgba(255, 255, 255, 0.05); color: var(--text-muted); font-size: 0.72rem;">(${exactSetQty}x this set • ${otherSetsCount}x other sets${otherEditionsSummary ? ': ' + otherEditionsSummary : ''})</span>`;
+                            editionPill += `<span class="badge" style="background: rgba(255, 255, 255, 0.05); color: var(--text-muted); font-size: 0.72rem;">(${exactSetQty}x this set • ${otherSetsCount}x other sets${safeOtherEditions ? ': ' + safeOtherEditions : ''})</span>`;
                         }
                     }
                 } else if (otherSetsCount > 0) {
-                    editionPill = `<span class="badge" style="background: rgba(234, 179, 8, 0.12); color: #facc15; font-size: 0.74rem; border: 1px solid rgba(234, 179, 8, 0.3);" title="You own copies from a different set">⚠️ Owned in other set (${otherSetsCount}x total${otherEditionsSummary ? ': ' + otherEditionsSummary : ''})</span>`;
+                    editionPill = `<span class="badge" style="background: rgba(234, 179, 8, 0.12); color: #facc15; font-size: 0.74rem; border: 1px solid rgba(234, 179, 8, 0.3);" title="You own copies from a different set">⚠️ Owned in other set (${otherSetsCount}x total${safeOtherEditions ? ': ' + safeOtherEditions : ''})</span>`;
                 }
 
                 metaSpan.innerHTML = `${rarityBadge} ${finishBadgesHtml} ${typeText} ${mana} ${editionPill}`;
@@ -10182,7 +10339,7 @@
             if (!select) return;
             const profiles = getCollectionProfiles();
             const activeId = localStorage.getItem('archidekt_active_profile') || 'default';
-            select.innerHTML = profiles.map(p => `<option value="${p.id}" ${p.id === activeId ? 'selected' : ''}>${p.name}</option>`).join('');
+            select.innerHTML = profiles.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === activeId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
         }
 
         window.switchCollectionProfile = function(profileId) {
@@ -10382,7 +10539,7 @@
         window.loadSampleDemoCollection = async function() {
             try {
                 showToast("✨ Loading Instant Demo Collection (250+ EDH Staples & Commanders)...");
-                const res = await fetch('./commander-cards-cache.json?v=12.2');
+                const res = await fetch('./commander-cards-cache.json?v=12.3');
                 const cacheObj = res.ok ? await res.json() : {};
                 const entries = Object.entries(cacheObj);
 

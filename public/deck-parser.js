@@ -1,4 +1,4 @@
-import { functions } from './firebase-setup.js?v=12.2';
+import { functions } from './firebase-setup.js?v=12.3';
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 
 // Official Game Changers for Moxfield fallback (excluding casual staples like Sol Ring)
@@ -230,7 +230,14 @@ export async function fetchDeckPriceLocal(deckUrl, currency, includeCommander, s
         const rule0Violations = [];
         const cardQtyMap = new Map();
 
-        if (safeUrl.includes("archidekt.com")) {
+        let safeHost = '';
+        try {
+            safeHost = new URL(safeUrl).hostname.toLowerCase();
+        } catch {
+            throw new Error("Invalid deck URL.");
+        }
+
+        if (safeHost === "archidekt.com" || safeHost.endsWith(".archidekt.com")) {
             const data = await fetchDeckFromAPI(safeUrl);
 
             // Filter out Sideboards, Maybeboards, and non-deck categories strictly
@@ -362,7 +369,7 @@ export async function fetchDeckPriceLocal(deckUrl, currency, includeCommander, s
                 total += (price * (item.quantity || 1));
             });
 
-        } else if (safeUrl.includes("moxfield.com")) {
+        } else if (safeHost === "moxfield.com" || safeHost.endsWith(".moxfield.com")) {
             const data = await fetchDeckFromAPI(safeUrl);
             
             // STRICTLY Mainboard, Commanders, and Companions (EXCLUDES Sideboard & Maybeboard)

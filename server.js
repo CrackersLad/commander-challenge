@@ -2,8 +2,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const PORT = 8089;
-const ROOT_DIR = path.join(__dirname, 'public');
+const PORT = Number(process.env.PORT) || 8089;
+const ROOT_DIR = path.resolve(__dirname, 'public');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -25,13 +25,62 @@ const MIME_TYPES = {
   '.properties': 'text/plain; charset=utf-8'
 };
 
-const server = http.createServer((req, res) => {
-  // CORS & Cross-Origin Isolation headers for CheerpJ / SharedArrayBuffer
+const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function applySecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Accept-Ranges', 'bytes');
+}
+
+function applyForgeCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, Accept');
   res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges');
-  res.setHeader('Accept-Ranges', 'bytes');
+}
+
+const server = http.createServer((req, res) => {
+  applySecurityHeaders(res);
+
+  if (!ALLOWED_METHODS.has(req.method)) {
+    res.writeHead(405, {
+      'Allow': 'GET, HEAD, OPTIONS',
+      'Content-Type': 'text/plain; charset=utf-8'
+    });
+    res.end('405 Method Not Allowed');
+    return;
+  }
+
+  let rawPathname;
+  try {
+    rawPathname = decodeURIComponent((req.url || '/').split('?')[0]);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('400 Bad Request');
+    return;
+  }
+
+  if (rawPathname.includes('\0')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('400 Bad Request');
+    return;
+  }
+
+  // Normalize slashes and handle root / CheerpJ /app/ mount prefix
+  let reqPath = rawPathname.replace(/\\+/g, '/').replace(/\/+/g, '/');
+  if (reqPath.startsWith('/app/')) {
+    reqPath = reqPath.substring(4);
+  }
+  if (reqPath === '/' || reqPath === '') {
+    reqPath = '/index.html';
+  }
+
+  if (reqPath.startsWith('/forge-engine/')) {
+    applyForgeCorsHeaders(res);
+  }
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -39,119 +88,79 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Parse and normalize URL pathname (eliminate double slashes)
-  let reqPath = decodeURIComponent(req.url.split('?')[0]).replace(/\/+/g, '/');
-  if (reqPath === '/' || reqPath === '') {
-    reqPath = '/index.html';
-  }
-
-  // Strip CheerpJ /app/ mount prefix if present
-  if (reqPath.startsWith('/app/')) {
-    reqPath = reqPath.substring(4);
-  }
-
   const rangeHeader = req.headers.range;
   console.log(`[HTTP ${req.method}] ${reqPath} ${rangeHeader ? '(Range: ' + rangeHeader + ')' : ''}`);
 
-  const filePath = path.normalize(path.join(ROOT_DIR, reqPath));
+  // Containment check using path.resolve + path.relative
+  const relativeCandidate = reqPath.replace(/^\/+/, '');
+  const filePath = path.resolve(ROOT_DIR, relativeCandidate);
+  const rel = path.relative(ROOT_DIR, filePath);
 
-  // Security check: ensure path stays within ROOT_DIR
-  if (!filePath.startsWith(ROOT_DIR)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain' });
+  if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('403 Forbidden');
+    return;
+  }
+
+  // Block dotfiles and dot-directories (consistent with firebase.json "**/.*")
+  if (rel.split(path.sep).some(seg => seg.startsWith('.'))) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('404 Not Found');
     return;
   }
 
   fs.stat(filePath, (err, stats) => {
     if (err) {
-      // If CheerpJ requests an index.list that doesn't exist on disk, generate it dynamically from directory
-      if (path.basename(filePath) === 'index.list') {
-        const dirPath = path.dirname(filePath);
-        try {
-          if (fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory()) {
-            const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-            const listing = entries
-              .filter(e => e.name !== 'index.list')
-              .map(e => e.isDirectory() ? `${e.name}/` : e.name)
-              .join('\n') + '\n';
-            const buffer = Buffer.from(listing, 'utf-8');
-            res.writeHead(200, {
-              'Content-Type': 'text/plain; charset=utf-8',
-              'Content-Length': buffer.length,
-              'Accept-Ranges': 'bytes'
-            });
-            res.end(buffer);
-            return;
-          }
-        } catch (dErr) {
-          // Fall through to 404
-        }
-      }
-
-      res.writeHead(404, { 'Content-Type': 'text/plain' });
-      res.end(`404 Not Found: ${reqPath}`);
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('404 Not Found');
       return;
     }
 
-    let actualPath = filePath;
-    let actualStats = stats;
-
     if (stats.isDirectory()) {
-      const explicitIndex = path.join(filePath, 'index.list');
-      if (fs.existsSync(explicitIndex)) {
-        actualPath = explicitIndex;
-        actualStats = fs.statSync(explicitIndex);
-      } else {
-        // Dynamically generate CheerpJ-compatible directory index.list
-        try {
-          const entries = fs.readdirSync(filePath, { withFileTypes: true });
-          const listing = entries
-            .map(e => e.isDirectory() ? `${e.name}/` : e.name)
-            .join('\n') + '\n';
-          const buffer = Buffer.from(listing, 'utf-8');
-          res.writeHead(200, {
-            'Content-Type': 'text/plain; charset=utf-8',
-            'Content-Length': buffer.length,
-            'Accept-Ranges': 'bytes'
-          });
-          res.end(buffer);
-          return;
-        } catch (dirErr) {
-          res.writeHead(500, { 'Content-Type': 'text/plain' });
-          res.end('500 Error listing directory: ' + dirErr.message);
-          return;
-        }
-      }
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('403 Forbidden');
+      return;
     }
 
-    const ext = path.extname(actualPath).toLowerCase();
+    const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'text/plain; charset=utf-8';
-    const totalSize = actualStats.size;
+    const totalSize = stats.size;
 
-    // Support HTTP Range Requests (Critical for CheerpJ)
-    const rangeHeader = req.headers.range;
+    // Support HTTP Range Requests with strict validation
     if (rangeHeader) {
-      const parts = rangeHeader.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0], 10);
-      let end = parts[1] ? parseInt(parts[1], 10) : totalSize - 1;
-      if (end >= totalSize) {
-        end = totalSize - 1;
-      }
-
-      if (totalSize === 0) {
-        res.writeHead(200, {
-          'Content-Length': 0,
-          'Content-Type': contentType,
-          'Accept-Ranges': 'bytes'
+      const match = /^bytes=(\d*)-(\d*)$/.exec(String(rangeHeader).trim());
+      if (!match || (match[1] === '' && match[2] === '') || totalSize === 0) {
+        res.writeHead(416, {
+          'Content-Range': `bytes */${totalSize}`,
+          'Content-Type': 'text/plain; charset=utf-8'
         });
-        res.end();
+        res.end('416 Requested Range Not Satisfiable');
         return;
       }
 
-      if (start >= totalSize || start > end) {
+      let start;
+      let end;
+      if (match[1] === '') {
+        const suffixLen = Number(match[2]);
+        if (!Number.isSafeInteger(suffixLen) || suffixLen <= 0) {
+          res.writeHead(416, {
+            'Content-Range': `bytes */${totalSize}`,
+            'Content-Type': 'text/plain; charset=utf-8'
+          });
+          res.end('416 Requested Range Not Satisfiable');
+          return;
+        }
+        start = Math.max(0, totalSize - suffixLen);
+        end = totalSize - 1;
+      } else {
+        start = Number(match[1]);
+        end = match[2] === '' ? totalSize - 1 : Math.min(Number(match[2]), totalSize - 1);
+      }
+
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= totalSize || start > end) {
         res.writeHead(416, {
           'Content-Range': `bytes */${totalSize}`,
-          'Content-Type': 'text/plain'
+          'Content-Type': 'text/plain; charset=utf-8'
         });
         res.end('416 Requested Range Not Satisfiable');
         return;
@@ -165,13 +174,20 @@ const server = http.createServer((req, res) => {
         'Content-Type': contentType
       });
 
-      const stream = fs.createReadStream(actualPath, { start, end });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+
+      const stream = fs.createReadStream(filePath, { start, end });
       stream.pipe(res);
       stream.on('error', (streamErr) => {
         console.error('Stream error:', streamErr);
         if (!res.headersSent) {
-          res.writeHead(500, { 'Content-Type': 'text/plain' });
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
           res.end('500 Internal Server Error');
+        } else {
+          res.destroy();
         }
       });
       return;
@@ -184,19 +200,30 @@ const server = http.createServer((req, res) => {
       'Accept-Ranges': 'bytes'
     });
 
-    const stream = fs.createReadStream(actualPath);
+    if (req.method === 'HEAD' || totalSize === 0) {
+      res.end();
+      return;
+    }
+
+    const stream = fs.createReadStream(filePath);
     stream.pipe(res);
     stream.on('error', (streamErr) => {
       console.error('Stream error:', streamErr);
       if (!res.headersSent) {
-        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('500 Internal Server Error');
+      } else {
+        res.destroy();
       }
     });
   });
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Commander Challenge App Server listening on http://127.0.0.1:${PORT}`);
-  console.log(`Serving static files and Card-Forge assets from: ${ROOT_DIR}`);
-});
+if (require.main === module) {
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`Commander Challenge App Server listening on http://127.0.0.1:${PORT}`);
+    console.log(`Serving static files and Card-Forge assets from: ${ROOT_DIR}`);
+  });
+}
+
+module.exports = { server, ROOT_DIR };

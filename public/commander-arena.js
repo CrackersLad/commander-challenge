@@ -19,6 +19,85 @@
     let selectedOpponentTargetId = null;
     let selectedBottomCardIds = new Set();
 
+    function safeHttpUrlLocal(url, fallback = '', opts = { allowRelative: false }) {
+        if (window.MTGSecurity && typeof window.MTGSecurity.safeHttpUrl === 'function') {
+            return window.MTGSecurity.safeHttpUrl(url, fallback, opts);
+        }
+        if (!url || typeof url !== 'string') return fallback;
+        const trimmed = url.trim();
+        if (opts && opts.allowRelative && /^\/(?!\/)[^\s\\]*$/.test(trimmed)) return trimmed;
+        try {
+            const parsed = new URL(trimmed);
+            return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.href : fallback;
+        } catch {
+            return fallback;
+        }
+    }
+
+    function delegateEventLocal(rootEl, eventType, selector, handler) {
+        if (!rootEl) return;
+        if (window.MTGSecurity && typeof window.MTGSecurity.delegateEvent === 'function') {
+            return window.MTGSecurity.delegateEvent(rootEl, eventType, selector, handler);
+        }
+        rootEl.addEventListener(eventType, (event) => {
+            const target = event.target && typeof event.target.closest === 'function'
+                ? event.target.closest(selector)
+                : null;
+            if (target && rootEl.contains(target)) {
+                handler(event, target);
+            }
+        });
+    }
+
+    delegateEventLocal(document, 'click', '[data-arena-action]', (event, el) => {
+        const action = el.getAttribute('data-arena-action');
+        if (!action) return;
+        if (action === 'open-ability-modal') {
+            event.stopPropagation();
+            if (window.openCardAbilityModal) window.openCardAbilityModal(el.getAttribute('data-arena-card-id'));
+        } else if (action === 'creature-click') {
+            if (window.handleCreatureClick) window.handleCreatureClick(el.getAttribute('data-arena-card-id'));
+        } else if (action === 'permanent-click') {
+            if (window.handlePermanentClick) window.handlePermanentClick(el.getAttribute('data-arena-card-id'));
+        } else if (action === 'play-hand-card') {
+            if (window.playCardFromHand) window.playCardFromHand(el.getAttribute('data-arena-card-id'));
+        } else if (action === 'cmdr-need-mana') {
+            const cmdrName = el.getAttribute('data-arena-cmdr-name') || '';
+            const reason = el.getAttribute('data-arena-reason') || 'Insufficient mana in pool';
+            window.alert(`Cannot cast ${cmdrName}: ${reason}\n\n💡 Tap lands or rocks to produce the required mana first.`);
+        } else if (action === 'select-ring-bearer') {
+            if (window.selectRingBearer) window.selectRingBearer(el.getAttribute('data-arena-card-id'));
+        } else if (action === 'tap-permanent-mana') {
+            if (window.closeCardAbilityModal) window.closeCardAbilityModal();
+            if (window.applyPermanentManaTap) window.applyPermanentManaTap(el.getAttribute('data-arena-card-id'));
+        } else if (action === 'execute-ability') {
+            if (window.executeCardAbility) window.executeCardAbility(Number(el.getAttribute('data-arena-ability-idx')));
+        } else if (action === 'confirm-fetch-choice') {
+            if (window.confirmFetchLandChoice) {
+                window.confirmFetchLandChoice(el.getAttribute('data-arena-card-id'), el.getAttribute('data-arena-choice-name'));
+            }
+        } else if (action === 'select-attacker-target') {
+            if (window.selectAttackerTarget) {
+                const pwRaw = el.getAttribute('data-arena-pw-id');
+                window.selectAttackerTarget(
+                    el.getAttribute('data-arena-target-type'),
+                    el.getAttribute('data-arena-target-id'),
+                    Number(el.getAttribute('data-arena-ctrl-idx')),
+                    pwRaw === '0' ? 0 : pwRaw,
+                    el.getAttribute('data-arena-target-name')
+                );
+            }
+        } else if (action === 'toggle-cleanup-discard') {
+            if (window.toggleCleanupDiscardCard) window.toggleCleanupDiscardCard(el.getAttribute('data-arena-card-id'));
+        } else if (action === 'toggle-mulligan-bottom') {
+            if (window.toggleMulliganBottomCard) window.toggleMulliganBottomCard(el.getAttribute('data-arena-card-id'));
+        } else if (action === 'spell-target-select') {
+            if (window.confirmSpellTargetSelection) window.confirmSpellTargetSelection(Number(el.getAttribute('data-arena-target-idx')));
+        } else if (action === 'mana-choice-apply') {
+            if (window.applyManaOption) window.applyManaOption(Number(el.getAttribute('data-arena-mana-idx')));
+        }
+    });
+
     // Initialize Card Cache from commander-cards-cache.json
     try {
         fetch('commander-cards-cache.json')
@@ -4949,7 +5028,7 @@
                              data-card-name="${escapeHtml(c.name)}"
                              onmouseenter="window.showCardInspector(this.getAttribute('data-card-name'), event)"
                              onmouseleave="window.hideCardInspector()"
-                             title="${escapeHtml(c.name)} - ${c.typeLine}">
+                             title="${escapeHtml(c.name)} - ${escapeHtml(c.typeLine || '')}">
                             <div class="mtg-card-header">
                                 <span class="mtg-card-name">${escapeHtml(c.name)}</span>
                             </div>
@@ -5001,11 +5080,14 @@
                 supportsHtml = `<span style="font-size: 0.65rem; color: var(--arena-text-muted); padding: 0.15rem 0.3rem;">No artifacts/enchantments</span>`;
             }
 
+            const safeAvatar = opp.avatar === 'icon.png'
+                ? 'icon.png'
+                : safeHttpUrlLocal(opp.avatar, 'https://cards.scryfall.io/back.png', { allowRelative: true });
             return `
-                <div class="opponent-bay ${isTurn ? 'active-turn' : ''} ${!opp.isAlive ? 'eliminated' : ''}" id="oppBay_${opp.id}">
+                <div class="opponent-bay ${isTurn ? 'active-turn' : ''} ${!opp.isAlive ? 'eliminated' : ''}" id="oppBay_${escapeHtml(String(opp.id))}">
                     <div class="opponent-bay-header">
                         <div class="opponent-bay-profile">
-                            <img src="${opp.avatar}" class="opponent-bay-avatar" alt="${escapeHtml(opp.name)}" />
+                            <img src="${escapeHtml(safeAvatar)}" class="opponent-bay-avatar" alt="${escapeHtml(opp.name)}" />
                             <div>
                                 <div class="opponent-bay-name">${escapeHtml(opp.name)}</div>
                                 <div style="font-size: 0.65rem; color: var(--arena-text-muted);">Seat ${idx + 2} • Bot</div>
@@ -5100,7 +5182,7 @@
                 const cFlag = cIssue ? `<span class="card-engine-flag" title="⚠️ Engine Notice: [${escapeHtml(cIssue.category)}] ${escapeHtml(cIssue.reason)}">⚠️</span>` : '';
                 const abils = parseActivatedAbilities(c);
                 const abilityBadge = abils.length > 0
-                    ? `<button class="card-ability-badge" onclick="event.stopPropagation(); window.openCardAbilityModal('${c.id}')" title="⚡ Activate Ability (${abils.length})">⚡</button>`
+                    ? `<button class="card-ability-badge" data-arena-action="open-ability-modal" data-arena-card-id="${escapeHtml(String(c.id))}" title="⚡ Activate Ability (${abils.length})">⚡</button>`
                     : '';
 
                 const ptCounters = Array.isArray(c.counters)
@@ -5114,14 +5196,15 @@
 
                 creaturesHtml += `
                     <div class="mtg-card-frame ${tappedClass} ${atkSelectedClass}"
-                         onclick="window.handleCreatureClick('${c.id}')"
+                         data-arena-action="creature-click"
+                         data-arena-card-id="${escapeHtml(String(c.id))}"
                          data-card-name="${escapeHtml(c.name)}"
                          onmouseenter="window.showCardInspector(this.getAttribute('data-card-name'), event)"
                          onmouseleave="window.hideCardInspector()"
-                         title="${escapeHtml(c.name)} - ${c.typeLine}${abils.length > 0 ? ' (Click to activate ability)' : ''}">
+                         title="${escapeHtml(c.name)} - ${escapeHtml(c.typeLine || '')}${abils.length > 0 ? ' (Click to activate ability)' : ''}">
                         <div class="mtg-card-header">
                             <span class="mtg-card-name">${c.isCommander ? '👑 ' : ''}${escapeHtml(c.name)}</span>
-                            <span class="mtg-card-cost">${c.manaCost || ''}</span>
+                            <span class="mtg-card-cost">${escapeHtml(c.manaCost || '')}</span>
                         </div>
                         <img class="mtg-card-art" src="${getCardArtCropUrl(c.name)}" loading="lazy" alt="${escapeHtml(c.name)}" onerror="this.onerror=null; this.src='https://cards.scryfall.io/back.png';" />
                         <span class="${ptBubbleClass}">${effP}/${effT}</span>
@@ -5150,19 +5233,20 @@
                 const suppFlag = suppIssue ? `<span title="⚠️ Engine Notice: [${escapeHtml(suppIssue.category)}] ${escapeHtml(suppIssue.reason)}" style="color: #ef4444; font-size: 0.72rem; margin-left: auto;">⚠️</span>` : '';
                 const nonManaAbils = parseActivatedAbilities(c);
                 const abilBadge = nonManaAbils.length > 0
-                    ? `<button class="chip-ability-badge" onclick="event.stopPropagation(); window.openCardAbilityModal('${c.id}')" title="⚡ Activate Ability">⚡</button>`
+                    ? `<button class="chip-ability-badge" data-arena-action="open-ability-modal" data-arena-card-id="${escapeHtml(String(c.id))}" title="⚡ Activate Ability">⚡</button>`
                     : '';
                 const manaBadge = (c.tapped && c.producedMana && c.producedMana.length > 0)
-                    ? `<span class="chip-mana-preview">${c.producedMana.map(col => `<span class="mana-pip mana-pip-${col.toLowerCase()}" style="width:16px;height:16px;font-size:0.6rem;">${col}</span>`).join('')}</span>`
+                    ? `<span class="chip-mana-preview">${c.producedMana.map(col => `<span class="mana-pip mana-pip-${String(col).toLowerCase().replace(/[^a-z]/g, '')}" style="width:16px;height:16px;font-size:0.6rem;">${escapeHtml(col)}</span>`).join('')}</span>`
                     : '';
 
                 landsHtml += `
                     <div class="mtg-land-chip ${tappedClass}"
-                         onclick="window.handlePermanentClick('${c.id}')"
+                         data-arena-action="permanent-click"
+                         data-arena-card-id="${escapeHtml(String(c.id))}"
                          data-card-name="${escapeHtml(c.name)}"
                          onmouseenter="window.showCardInspector(this.getAttribute('data-card-name'), event)"
                          onmouseleave="window.hideCardInspector()"
-                         title="${c.tapped ? `${escapeHtml(c.name)} (Tapped - Untaps during Untap Step)` : (nonManaAbils.length > 0 && !getPermanentManaAbilities(c) ? `Click to activate ${escapeHtml(c.name)} (${nonManaAbils[0].costText})` : (c.isLand || c.isManaRock ? 'Click to tap for mana' : escapeHtml(c.name)))}">
+                         title="${c.tapped ? `${escapeHtml(c.name)} (Tapped - Untaps during Untap Step)` : (nonManaAbils.length > 0 && !getPermanentManaAbilities(c) ? `Click to activate ${escapeHtml(c.name)} (${escapeHtml(nonManaAbils[0].costText)})` : (c.isLand || c.isManaRock ? 'Click to tap for mana' : escapeHtml(c.name)))}">
                         <span>${icon}</span>
                         <span>${escapeHtml(c.name)}</span>
                         ${manaBadge}
@@ -5228,14 +5312,14 @@
                 const cardFlag = cardIssue ? `<span class="card-engine-flag" title="⚠️ Engine Notice: [${escapeHtml(cardIssue.category)}] ${escapeHtml(cardIssue.reason)}">⚠️</span>` : '';
 
                 handHtml += `
-                    <div class="hand-card-wrapper" onclick="window.playCardFromHand('${c.id}')"
+                    <div class="hand-card-wrapper" data-arena-action="play-hand-card" data-arena-card-id="${escapeHtml(String(c.id))}"
                          data-card-name="${escapeHtml(c.name)}"
                          onmouseenter="window.showCardInspector(this.getAttribute('data-card-name'), event)"
                          onmouseleave="window.hideCardInspector()">
                         <div class="${cardClasses.join(' ')}">
                             <img class="hand-card-art" src="${getCardNormalUrl(c.name)}" loading="lazy" alt="${escapeHtml(c.name)}" onerror="this.onerror=null; this.src='https://cards.scryfall.io/back.png';" />
                             ${cardFlag}
-                            <div class="${isPlayable ? 'hand-card-play-tag' : 'hand-card-cost-tag'}">${tagText}</div>
+                            <div class="${isPlayable ? 'hand-card-play-tag' : 'hand-card-cost-tag'}">${escapeHtml(tagText)}</div>
                         </div>
                     </div>
                 `;
@@ -5276,7 +5360,7 @@
                 actionBtnClass = 'action-trigger-btn arena-btn-gold';
             }
         } else {
-            actionBtnText = `Advance ${activePlayer ? activePlayer.name : 'Bot'} 🤖`;
+            actionBtnText = `Advance ${escapeHtml(activePlayer ? activePlayer.name : 'Bot')} 🤖`;
             actionBtnClass = 'action-trigger-btn arena-btn-primary';
         }
 
@@ -5305,7 +5389,7 @@
                         ` : canCastCmdr ? `
                             <button class="cmdr-cast-cta ready" onclick="window.castPlayerCommander()">🚀 Cast Commander {${cmdrCastCost}}</button>
                         ` : isCmdrInZone ? `
-                            <button class="cmdr-cast-cta need-mana" onclick="window.alert('Cannot cast ${escapeHtml(cmdrName)}: ${escapeHtml(cmdrPayCheck.reason || 'Insufficient mana in pool')}\\n\\n💡 Tap lands or rocks to produce the required mana first.')" title="${escapeHtml(cmdrPayCheck.reason || '')}">Need {${cmdrCastCost}}${cmdrPayCheck.missing && cmdrPayCheck.missing.length > 0 ? ` (${cmdrPayCheck.missing[0]})` : ''}</button>
+                            <button class="cmdr-cast-cta need-mana" data-arena-action="cmdr-need-mana" data-arena-cmdr-name="${escapeHtml(cmdrName)}" data-arena-reason="${escapeHtml(cmdrPayCheck.reason || '')}" title="${escapeHtml(cmdrPayCheck.reason || '')}">Need {${cmdrCastCost}}${cmdrPayCheck.missing && cmdrPayCheck.missing.length > 0 ? ` (${escapeHtml(cmdrPayCheck.missing[0])})` : ''}</button>
                         ` : `
                             <button class="cmdr-cast-cta" onclick="window.castPlayerCommander()" ${!isMyTurn ? 'disabled' : ''}>Cast Commander {${cmdrCastCost}}</button>
                         `}
@@ -5445,7 +5529,7 @@
         // Backward compatibility for arenaTurnIndicator
         const turnInd = document.getElementById('arenaTurnIndicator');
         if (turnInd) {
-            turnInd.innerHTML = `<strong>Turn ${currentGame.turn}</strong> • <span style="color: #a855f7;">${activeP ? activeP.name : ''}</span>`;
+            turnInd.innerHTML = `<strong>Turn ${currentGame.turn}</strong> • <span style="color: #a855f7;">${activeP ? escapeHtml(activeP.name) : ''}</span>`;
         }
 
         // Friendly phase display names
@@ -5519,19 +5603,23 @@
     }
 
     function formatMarkdown(str) {
-        return str
+        return escapeHtml(str || '')
             .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
             .replace(/\*(.*?)\*/g, '<em>$1</em>');
     }
 
     function escapeHtml(str) {
-        if (!str) return '';
+        if (window.MTGSecurity && typeof window.MTGSecurity.escapeHtml === 'function') {
+            return window.MTGSecurity.escapeHtml(str);
+        }
+        if (str === null || str === undefined) return '';
         return String(str)
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#039;');
+            .replace(/'/g, '&#39;')
+            .replace(/`/g, '&#96;');
     }
 
     function getPlayerMaxHandSize(player) {
@@ -5748,7 +5836,7 @@
         if (descEl) descEl.textContent = req.effectDesc || '';
 
         listEl.innerHTML = targets.map((t, i) => `
-            <div onclick="window.confirmSpellTargetSelection(${i})"
+            <div data-arena-action="spell-target-select" data-arena-target-idx="${i}"
                  style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(168, 85, 247, 0.4); border-radius: 10px; cursor: pointer; transition: all 0.15s;"
                  onmouseenter="this.style.borderColor='#c084fc'; this.style.background='rgba(88, 28, 135, 0.35)';"
                  onmouseleave="this.style.borderColor='rgba(168, 85, 247, 0.4)'; this.style.background='rgba(30, 41, 59, 0.85)';">
@@ -6076,7 +6164,7 @@
             const pipsHtml = (opt.colors || []).map(col => `<span class="mana-pip mana-pip-${col.toLowerCase()}">${col}</span>`).join('');
 
             return `
-                <button class="mana-choice-btn ${colorClass}" onclick="window.applyManaOption(${idx})">
+                <button class="mana-choice-btn ${escapeHtml(colorClass)}" data-arena-action="mana-choice-apply" data-arena-mana-idx="${idx}">
                     <div class="mana-pip-row">
                         ${pipsHtml}
                     </div>
@@ -6205,7 +6293,7 @@
                         </div>
                     </div>
                     <button class="arena-btn" style="background: linear-gradient(135deg, #eab308, #ca8a04); color: #000; font-weight: 800; font-size: 0.8rem; padding: 6px 16px; border-radius: 6px; cursor: pointer;"
-                            onclick="window.selectRingBearer('${c.id}')">
+                            data-arena-action="select-ring-bearer" data-arena-card-id="${escapeHtml(String(c.id))}">
                         ${isBearer ? 'Keep as Ring-bearer' : 'Choose Ring-bearer'}
                     </button>
                 </div>
@@ -6313,7 +6401,7 @@
                     </div>
                     <button class="arena-btn arena-btn-gold"
                             style="white-space: nowrap; font-size: 0.82rem; padding: 6px 14px; font-weight: 800;"
-                            onclick="window.closeCardAbilityModal(); window.applyPermanentManaTap('${card.id}')">
+                            data-arena-action="tap-permanent-mana" data-arena-card-id="${escapeHtml(String(card.id))}">
                         💎 Tap for Mana
                     </button>
                 </div>
@@ -6383,7 +6471,7 @@
                         <button class="arena-btn ${canPay ? 'arena-btn-gold' : ''}"
                                 style="white-space: nowrap; font-size: 0.78rem; padding: 6px 12px; align-self: center;"
                                 ${canPay ? '' : 'disabled style="opacity: 0.5; cursor: not-allowed;"'}
-                                onclick="window.executeCardAbility(${idx})">
+                                data-arena-action="execute-ability" data-arena-ability-idx="${idx}">
                             ⚡ Activate
                         </button>
                     </div>
@@ -6759,14 +6847,14 @@
             list.style.maxHeight = '320px';
             list.style.overflowY = 'auto';
             list.innerHTML = uniqueCards.slice(0, 40).map(c => `
-                <div onclick="window.confirmFetchLandChoice('${escapeHtml(card.id)}', '${escapeHtml(c.name)}')"
+                <div data-arena-action="confirm-fetch-choice" data-arena-card-id="${escapeHtml(String(card.id))}" data-arena-choice-name="${escapeHtml(c.name)}"
                      style="display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(168, 85, 247, 0.4); border-radius: 10px; cursor: pointer;"
                      onmouseenter="this.style.borderColor='#c084fc';"
                      onmouseleave="this.style.borderColor='rgba(168, 85, 247, 0.4)';">
                     <img src="${getCardArtCropUrl(c.name)}" style="width: 38px; height: 38px; border-radius: 6px; object-fit: cover;" onerror="this.onerror=null; this.src='https://cards.scryfall.io/back.png';" />
                     <div style="min-width: 0; flex: 1;">
                         <div style="font-weight: 800; font-size: 0.86rem; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(c.name)}</div>
-                        <div style="font-size: 0.7rem; color: #cbd5e1;">${escapeHtml(c.typeLine || 'Spell')} ${c.manaCost || ''}</div>
+                        <div style="font-size: 0.7rem; color: #cbd5e1;">${escapeHtml(c.typeLine || 'Spell')} ${escapeHtml(c.manaCost || '')}</div>
                     </div>
                 </div>
             `).join('');
@@ -6809,7 +6897,7 @@
             const count = counts[l.name] || 0;
             const badgeStyle = count > 0 ? 'background: rgba(34, 197, 94, 0.25); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.4);' : 'background: rgba(148, 163, 184, 0.15); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.2);';
             return `
-                <div onclick="window.confirmFetchLandChoice('${escapeHtml(card.id)}', '${l.name}')"
+                <div data-arena-action="confirm-fetch-choice" data-arena-card-id="${escapeHtml(String(card.id))}" data-arena-choice-name="${escapeHtml(l.name)}"
                      style="display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; background: ${l.bg}; border: 1px solid ${l.border}; border-radius: 10px; cursor: pointer; transition: all 0.2s;"
                      onmouseenter="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 15px rgba(0,0,0,0.4)';"
                      onmouseleave="this.style.transform='translateY(0)'; this.style.boxShadow='none';">
@@ -7017,7 +7105,7 @@
             const oppIdx = currentGame.players.indexOf(opp);
             const isSelected = currentTarget && currentTarget.targetType === 'player' && String(currentTarget.targetPlayerId) === String(opp.id);
             html += `
-                <button class="arena-target-btn ${isSelected ? 'active-target' : ''}" onclick="window.selectAttackerTarget('player', '${opp.id}', ${oppIdx}, 0, '${escapeHtml(opp.name)}')">
+                <button class="arena-target-btn ${isSelected ? 'active-target' : ''}" data-arena-action="select-attacker-target" data-arena-target-type="player" data-arena-target-id="${escapeHtml(String(opp.id))}" data-arena-ctrl-idx="${oppIdx}" data-arena-pw-id="0" data-arena-target-name="${escapeHtml(opp.name)}">
                     <div style="display: flex; align-items: center; gap: 8px;">
                         <span style="font-size: 1.1rem;">🎯</span>
                         <div style="text-align: left;">
@@ -7057,7 +7145,7 @@
                 const isSelected = currentTarget && currentTarget.targetType === 'planeswalker' && (String(currentTarget.targetPlaneswalkerId) === String(pw.id) || String(currentTarget.targetId) === String(pw.id));
 
                 html += `
-                    <button class="arena-target-btn ${isSelected ? 'active-target' : ''}" onclick="window.selectAttackerTarget('planeswalker', '${pw.id}', ${ctrlIdx}, '${pw.id}', '${escapeHtml(pw.name)}')">
+                    <button class="arena-target-btn ${isSelected ? 'active-target' : ''}" data-arena-action="select-attacker-target" data-arena-target-type="planeswalker" data-arena-target-id="${escapeHtml(String(pw.id))}" data-arena-ctrl-idx="${ctrlIdx}" data-arena-pw-id="${escapeHtml(String(pw.id))}" data-arena-target-name="${escapeHtml(pw.name)}">
                         <div style="display: flex; align-items: center; gap: 8px;">
                             <span style="font-size: 1.1rem;">🛡️</span>
                             <div style="text-align: left;">
@@ -7261,7 +7349,7 @@
         gridEl.innerHTML = hand.map(c => {
             const isSelected = selectedCleanupDiscardIds.has(String(c.id));
             return `
-                <div onclick="window.toggleCleanupDiscardCard('${escapeHtml(String(c.id))}')"
+                <div data-arena-action="toggle-cleanup-discard" data-arena-card-id="${escapeHtml(String(c.id))}"
                      data-card-name="${escapeHtml(c.name)}"
                      onmouseenter="window.showCardInspector(this.getAttribute('data-card-name'), event)"
                      onmouseleave="window.hideCardInspector()"
@@ -7427,14 +7515,14 @@
 
             cardsHtml += `
                 <div class="mulligan-card ${isSelectable ? 'selectable' : ''} ${isBottomSelected ? 'selected-bottom' : ''}"
-                     onclick="${isSelectable ? `window.toggleMulliganBottomCard('${c.id}')` : ''}"
+                     ${isSelectable ? `data-arena-action="toggle-mulligan-bottom" data-arena-card-id="${escapeHtml(String(c.id))}"` : ''}
                      data-card-name="${escapeHtml(c.name)}"
                      onmouseenter="window.showCardInspector(this.getAttribute('data-card-name'), event)"
                      onmouseleave="window.hideCardInspector()"
-                     title="${escapeHtml(c.name)} - ${c.typeLine}">
+                     title="${escapeHtml(c.name)} - ${escapeHtml(c.typeLine || '')}">
                     <div class="mulligan-card-topbar">
                         <span class="mulligan-card-name">${escapeHtml(c.name)}</span>
-                        <span class="mulligan-card-cost">${c.manaCost || ''}</span>
+                        <span class="mulligan-card-cost">${escapeHtml(c.manaCost || '')}</span>
                     </div>
                     <img class="mulligan-card-art" src="${getCardArtCropUrl(c.name)}" loading="lazy" alt="${escapeHtml(c.name)}" onerror="this.onerror=null; this.src='https://cards.scryfall.io/back.png';" />
                     <div class="mulligan-card-footer">
@@ -7913,7 +8001,7 @@
         } else if (window.openPlaytester) {
             window.openPlaytester(deckName, deckContent, true);
         } else {
-            window.open('https://arena.edhchallenge.com', '_blank');
+            window.open('https://arena.edhchallenge.com', '_blank', 'noopener,noreferrer');
         }
     };
 

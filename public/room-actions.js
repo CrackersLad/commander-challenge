@@ -1,7 +1,8 @@
-import { db, functions } from './firebase-setup.js?v=12.2';
+import { db, auth, functions } from './firebase-setup.js?v=12.3';
 import { ref, get, remove } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
-import { fetchDeckFromAPI } from './deck-parser.js?v=12.2';
+import { fetchDeckFromAPI } from './deck-parser.js?v=12.3';
+import { escapeHtml, getAuthHeaders, getGeminiApiKey, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.3';
 
 export function initRoomActionsModule(utils, state) {
     const { playSound, showToast, showConfirm, sanitizeHTML, switchView, getRoomCreationTime, clearSession } = utils;
@@ -10,15 +11,33 @@ export function initRoomActionsModule(utils, state) {
         playSound('sfx-click');
         showConfirm(state.isHost ? "Disband Playgroup?" : "Leave Playgroup?", state.isHost ? "As the Host, leaving will close the playgroup and kick everyone out. Are you sure?" : "Are you sure you want to leave this playgroup?", async () => {
             playSound('sfx-click');
-            if (state.isHost) {
-                await remove(ref(db, `rooms/${state.currentRoom}`));
-                await remove(ref(db, `webhooks/${state.currentRoom}`));
+            const roomCode = state.currentRoom;
+            const uid = auth.currentUser?.uid || null;
+            let isActuallyHost = state.isHost;
+            try {
+                if (roomCode && uid) {
+                    const hostSnap = await get(ref(db, `rooms/${roomCode}/hostUid`));
+                    if (hostSnap.exists()) {
+                        isActuallyHost = hostSnap.val() === uid;
+                    }
+                }
+            } catch (_) {}
+
+            if (isActuallyHost) {
+                await remove(ref(db, `rooms/${roomCode}`));
+                if (uid) {
+                    await remove(ref(db, `users/${uid}/joinedRooms/${roomCode}`)).catch(() => {});
+                }
             } else {
-                await remove(ref(db, `rooms/${state.currentRoom}/players/${state.currentPlayerId}`));
+                await remove(ref(db, `rooms/${roomCode}/players/${state.currentPlayerId}`));
+                if (uid) {
+                    await remove(ref(db, `rooms/${roomCode}/memberUids/${uid}`)).catch(() => {});
+                    await remove(ref(db, `users/${uid}/joinedRooms/${roomCode}`)).catch(() => {});
+                }
             }
             
             let joined = JSON.parse(localStorage.getItem('joinedRooms') || '[]');
-            joined = joined.filter(c => c !== state.currentRoom);
+            joined = joined.filter(c => c !== roomCode);
             localStorage.setItem('joinedRooms', JSON.stringify(joined));
 
             clearSession();
@@ -84,7 +103,8 @@ export function initRoomActionsModule(utils, state) {
 
         const sortedIds = Object.keys(players).sort((a,b) => { if(players[a].isHost) return -1; if(players[b].isHost) return 1; return (players[a].name || "").localeCompare(players[b].name || ""); });
         const isBlind = data.settings?.blindDraft === true;
-        const allLocked = Object.values(players).every(p => p.selected);
+        const isRevealed = data.settings?.revealed === true;
+        const allLocked = isRevealed || Object.values(players).every(p => p.selected);
 
         sortedIds.forEach(id => {
             const p = players[id];
@@ -101,6 +121,8 @@ export function initRoomActionsModule(utils, state) {
 
                 if (hideInfo) text += `${nameLabel}: ??? (Mysterious Commander)${priceText}${saltText}${legalText}\n   🔗 (Link hidden in Blind Draft)\n\n`;
                 else text += `${nameLabel}: ${p.selected}${priceText}${saltText}${legalText}\n   🔗 ${p.deck || 'No Link'}\n\n`;
+            } else if (p.blindLocked) {
+                text += `${nameLabel}: 🔒 Locked (Blind Draft)\n\n`;
             } else text += `${nameLabel}: Drafting...\n\n`;
         });
 
@@ -111,9 +133,19 @@ export function initRoomActionsModule(utils, state) {
         playSound('sfx-click');
         const modal = document.getElementById('winnerModal'); const listDiv = document.getElementById('winnerList');
         modal.style.display = 'flex'; setTimeout(() => modal.classList.add('show'), 10);
+        delegateEvent(listDiv, 'click', 'button[data-action="confirm-winner"]', (_event, btn) => {
+            const pid = btn.dataset.playerId;
+            if (pid) window.confirmWinner(pid);
+        });
         const snap = await get(ref(db, `rooms/${state.currentRoom}/players`)); const players = snap.val() || {};
         let html = '';
-        Object.keys(players).forEach(id => { const p = players[id]; if (p.selected) html += `<button class="select-btn" style="background:#222; color:white; border:1px solid #555;" onclick="window.confirmWinner('${id}')">${sanitizeHTML(p.name)} (${sanitizeHTML(p.selected)})</button>`; });
+        Object.keys(players).forEach(id => {
+            const p = players[id];
+            if (p.selected || p.blindLocked) {
+                const cmdrLabel = p.selected ? escapeHtml(p.selected) : 'Blind Pick';
+                html += `<button type="button" class="select-btn" style="background:#222; color:white; border:1px solid #555;" data-action="confirm-winner" data-player-id="${escapeHtml(id)}">${escapeHtml(p.name)} (${cmdrLabel})</button>`;
+            }
+        });
         if (!html) html = '<p style="color:#aaa;">No players have selected commanders.</p>'; listDiv.innerHTML = html;
     };
 
@@ -384,6 +416,12 @@ export function initRoomActionsModule(utils, state) {
 
     window.runLobbySimulation = async () => {
         playSound('sfx-choose');
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+            showToast('Please sign in with Google or Discord to run match simulations.', true, 4000);
+            if (typeof window.openAuthModal === 'function') window.openAuthModal();
+            window.resetLobbySimUI();
+            return;
+        }
         const numGames = parseInt(document.getElementById('simCountSlider')?.value || '5', 10);
         const controls = document.getElementById('lobbySimControls');
         const progSec = document.getElementById('lobbySimProgressSection');
@@ -392,6 +430,19 @@ export function initRoomActionsModule(utils, state) {
         const progressBar = document.getElementById('lobbySimProgressBar');
         const percentSpan = document.getElementById('lobbySimPercent');
         const gamesList = document.getElementById('lobbySimGamesList');
+
+        const bindSimDelegation = (rootEl) => {
+            if (!rootEl) return;
+            delegateEvent(rootEl, 'click', 'button[data-action]', (_event, btn) => {
+                const gameNum = Number(btn.dataset.game);
+                if (!Number.isFinite(gameNum)) return;
+                if (btn.dataset.action === 'view-turn-log') return window.viewTurnLog(gameNum);
+                if (btn.dataset.action === 'download-match-log') return window.downloadMatchLog(gameNum);
+                if (btn.dataset.action === 'ai-match-summary') return window.requestAiMatchSummary(gameNum);
+            });
+        };
+        bindSimDelegation(gamesList);
+        bindSimDelegation(document.getElementById('simMatchLogsList'));
 
         controls.style.display = 'none';
         progSec.style.display = 'block';
@@ -515,10 +566,8 @@ export function initRoomActionsModule(utils, state) {
             percentSpan.textContent = '10%';
 
             // Stream simulation 1 match per SSE request so 10-match runs never hit the 300s Cloud Function timeout
-            const primaryUrl = window.location.protocol === 'https:'
-                ? 'https://us-central1-commander-challenge.cloudfunctions.net/simulateStream'
-                : 'https://arena.edhchallenge.com/api/simulate/stream';
-            const fallbackUrl = window.location.protocol === 'https:' ? '/api/simulate/stream' : null;
+            const primaryUrl = getFunctionUrl('simulateStream');
+            const fallbackUrl = (window.location.protocol === 'https:' && !primaryUrl.startsWith('/')) ? '/api/simulate/stream' : null;
 
             window._currentSimSession = {
                 decks: payloadDecks,
@@ -535,18 +584,19 @@ export function initRoomActionsModule(utils, state) {
                     games: 1,
                     decks: payloadDecks
                 });
+                const authHeaders = await getAuthHeaders(auth, { 'Content-Type': 'application/json' });
 
                 let resp;
                 try {
                     resp = await fetch(primaryUrl, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: authHeaders,
                         body: postBody
                     });
                     if (!resp.ok && fallbackUrl && resp.status >= 500) {
                         resp = await fetch(fallbackUrl, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: authHeaders,
                             body: postBody
                         });
                     }
@@ -554,7 +604,7 @@ export function initRoomActionsModule(utils, state) {
                     if (fallbackUrl) {
                         resp = await fetch(fallbackUrl, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: authHeaders,
                             body: postBody
                         });
                     } else {
@@ -653,13 +703,13 @@ export function initRoomActionsModule(utils, state) {
                                                 </div>
                                             </div>
                                             <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                                                <button type="button" class="secondary-btn" onclick="window.viewTurnLog(${gameIdx})" style="font-size:0.75rem; padding:3px 8px; display:inline-flex; align-items:center; gap:4px; border-color:rgba(52,211,153,0.4); color:#34d399;" title="View cards played, targets, and combat">
+                                                <button type="button" class="secondary-btn" data-action="view-turn-log" data-game="${Number(gameIdx)}" style="font-size:0.75rem; padding:3px 8px; display:inline-flex; align-items:center; gap:4px; border-color:rgba(52,211,153,0.4); color:#34d399;" title="View cards played, targets, and combat">
                                                     <span>📜</span> View Log
                                                 </button>
-                                                <button type="button" class="secondary-btn" onclick="window.downloadMatchLog(${gameIdx})" style="font-size:0.75rem; padding:3px 8px; display:inline-flex; align-items:center; gap:4px;">
+                                                <button type="button" class="secondary-btn" data-action="download-match-log" data-game="${Number(gameIdx)}" style="font-size:0.75rem; padding:3px 8px; display:inline-flex; align-items:center; gap:4px;">
                                                     <span>📥</span> Log (.txt)
                                                 </button>
-                                                <button type="button" id="sim-ai-btn-${gameIdx}" class="secondary-btn" onclick="window.requestAiMatchSummary(${gameIdx})" style="font-size:0.75rem; padding:3px 8px; display:inline-flex; align-items:center; gap:4px; border-color:rgba(168,85,247,0.4); color:#c084fc;">
+                                                <button type="button" id="sim-ai-btn-${Number(gameIdx)}" class="secondary-btn" data-action="ai-match-summary" data-game="${Number(gameIdx)}" style="font-size:0.75rem; padding:3px 8px; display:inline-flex; align-items:center; gap:4px; border-color:rgba(168,85,247,0.4); color:#c084fc;">
                                                     <span>📊</span> Match Breakdown
                                                 </button>
                                             </div>
@@ -797,13 +847,13 @@ export function initRoomActionsModule(utils, state) {
                                     </div>
                                 </div>
                                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                                    <button type="button" class="secondary-btn" onclick="window.viewTurnLog(${g.game})" style="font-size:0.75rem; padding:4px 9px; display:inline-flex; align-items:center; gap:4px; border-color:rgba(52,211,153,0.4); color:#34d399;" title="View cards played, targets, and combat">
+                                    <button type="button" class="secondary-btn" data-action="view-turn-log" data-game="${Number(g.game)}" style="font-size:0.75rem; padding:4px 9px; display:inline-flex; align-items:center; gap:4px; border-color:rgba(52,211,153,0.4); color:#34d399;" title="View cards played, targets, and combat">
                                         <span>📜</span> View Log
                                     </button>
-                                    <button type="button" class="secondary-btn" onclick="window.downloadMatchLog(${g.game})" style="font-size:0.75rem; padding:4px 9px; display:inline-flex; align-items:center; gap:4px;">
+                                    <button type="button" class="secondary-btn" data-action="download-match-log" data-game="${Number(g.game)}" style="font-size:0.75rem; padding:4px 9px; display:inline-flex; align-items:center; gap:4px;">
                                         <span>📥</span> Log (.txt)
                                     </button>
-                                    <button type="button" id="sim-summary-ai-btn-${g.game}" class="secondary-btn" onclick="window.requestAiMatchSummary(${g.game})" style="font-size:0.75rem; padding:4px 9px; display:inline-flex; align-items:center; gap:4px; border-color:rgba(168,85,247,0.4); color:#c084fc;">
+                                    <button type="button" id="sim-summary-ai-btn-${Number(g.game)}" class="secondary-btn" data-action="ai-match-summary" data-game="${Number(g.game)}" style="font-size:0.75rem; padding:4px 9px; display:inline-flex; align-items:center; gap:4px; border-color:rgba(168,85,247,0.4); color:#c084fc;">
                                         <span>📊</span> Match Breakdown
                                     </button>
                                 </div>
@@ -890,7 +940,7 @@ export function initRoomActionsModule(utils, state) {
                         <button type="button" class="secondary-btn" id="${boxId}-copy-btn" style="font-size: 0.72rem; padding: 3px 8px; display: inline-flex; align-items: center; gap: 4px;">
                             <span>📋</span> Copy
                         </button>
-                        <button type="button" class="secondary-btn" onclick="window.downloadMatchLog(${match.game})" style="font-size: 0.72rem; padding: 3px 8px; display: inline-flex; align-items: center; gap: 4px;">
+                        <button type="button" class="secondary-btn" id="${boxId}-dl-btn" style="font-size: 0.72rem; padding: 3px 8px; display: inline-flex; align-items: center; gap: 4px;">
                             <span>📥</span> .txt
                         </button>
                         <button type="button" class="btn-cancel" id="${boxId}-close-btn" style="font-size: 0.75rem; padding: 3px 8px;">
@@ -938,6 +988,11 @@ export function initRoomActionsModule(utils, state) {
                 navigator.clipboard.writeText(fullLog || 'No log');
                 showToast('📋 Copied full match log to clipboard!');
             };
+        }
+
+        const dlBtn = document.getElementById(`${boxId}-dl-btn`);
+        if (dlBtn) {
+            dlBtn.onclick = () => window.downloadMatchLog(match.game);
         }
 
         const closeBtn = document.getElementById(`${boxId}-close-btn`);
@@ -1084,7 +1139,7 @@ export function initRoomActionsModule(utils, state) {
             if (matchedCount === 0) {
                 listEl.innerHTML = `
                     <div style="font-size:0.82rem; color:#aaa; padding:16px; text-align:center;">
-                        No actions match current filter "${activeFilter}" ${query ? `and search "${query}"` : ''}.
+                        No actions match current filter "${escapeHtml(activeFilter)}" ${query ? `and search "${escapeHtml(query)}"` : ''}.
                     </div>
                 `;
             } else {
@@ -1263,7 +1318,7 @@ export function initRoomActionsModule(utils, state) {
         function renderSummary(targetBox, summaryText, engine) {
             targetBox.dataset.loaded = 'true';
             targetBox.style.display = 'block';
-            const formatted = summaryText
+            const formatted = escapeHtml(summaryText)
                 .replace(/### (.*$)/gim, '<div style="font-weight:800; color:var(--gold); font-size:0.95rem; margin-bottom:6px;">$1</div>')
                 .replace(/\*\*(.*?)\*\*/g, '<strong style="color:#eee;">$1</strong>')
                 .replace(/\n\n/g, '<div style="margin-bottom:8px;"></div>')
@@ -1312,9 +1367,10 @@ export function initRoomActionsModule(utils, state) {
         `;
 
         try {
-            const primaryUrl = '/summarizeMatch';
-            const fallbackUrl = 'https://us-central1-commander-challenge.cloudfunctions.net/summarizeMatch';
-            const clientApiKey = localStorage.getItem('gemini_api_key') || undefined;
+            const primaryUrl = getFunctionUrl('summarizeMatch');
+            const fallbackUrl = '/summarizeMatch';
+            const clientApiKey = getGeminiApiKey() || undefined;
+            const authHeaders = await getAuthHeaders(auth, { 'Content-Type': 'application/json' });
 
             const reqBody = JSON.stringify({
                 game: match.game,
@@ -1331,26 +1387,31 @@ export function initRoomActionsModule(utils, state) {
             try {
                 resp = await fetch(primaryUrl, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: authHeaders,
                     body: reqBody
                 });
-                if (!resp.ok && resp.status >= 500) {
+                if (!resp.ok && resp.status >= 500 && primaryUrl !== fallbackUrl) {
                     resp = await fetch(fallbackUrl, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: authHeaders,
                         body: reqBody
                     });
                 }
             } catch (_) {
                 resp = await fetch(fallbackUrl, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: authHeaders,
                     body: reqBody
                 });
             }
 
             if (!resp || !resp.ok) {
-                throw new Error(`Service returned HTTP ${resp ? resp.status : 'offline'}`);
+                let errMsg = `Service returned HTTP ${resp ? resp.status : 'offline'}`;
+                try {
+                    const errJson = await resp.json();
+                    if (errJson?.error) errMsg = errJson.error;
+                } catch (_) {}
+                throw new Error(errMsg);
             }
 
             const data = await resp.json();
@@ -1367,7 +1428,7 @@ export function initRoomActionsModule(utils, state) {
         } catch (err) {
             box.innerHTML = `
                 <div style="padding: 8px; color: #f87171; font-size: 0.82rem;">
-                    ⚠️ Could not generate match analysis: ${err.message}
+                    ⚠️ Could not generate match analysis: ${escapeHtml(err?.message || 'Unknown error')}
                 </div>
             `;
         } finally {

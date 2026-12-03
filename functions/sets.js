@@ -1,5 +1,8 @@
 const { normalizeCardName } = require("./parsers.js");
-const { fetchWithRetry, DEFAULT_HEADERS } = require("./http.js");
+const { fetchWithRetry, DEFAULT_HEADERS, SET_CODE_RE, isSafeHttpsUrl } = require("./http.js");
+
+const MAX_SET_PAGES = 25;
+const COLLECTOR_NUMBER_RE = /^[A-Za-z0-9-]{1,16}$/;
 
 // In-memory cache for Scryfall sets and set cards
 let cachedSets = null;
@@ -91,7 +94,7 @@ async function fetchAllSets() {
  */
 async function fetchSetCards(setCode, options = {}) {
     const cleanCode = normalizeSetCode(setCode);
-    if (!cleanCode) throw new Error("Invalid set code");
+    if (!cleanCode || !SET_CODE_RE.test(cleanCode)) throw new Error("Invalid set code");
 
     const now = Date.now();
     const cached = setCardsCache.get(cleanCode);
@@ -114,8 +117,10 @@ async function fetchSetCards(setCode, options = {}) {
 
     let url = `https://api.scryfall.com/cards/search?include_extras=true&include_variations=true&order=set&q=set%3A${encodeURIComponent(cleanCode)}&unique=prints`;
     const allRawCards = [];
+    let pageCount = 0;
 
-    while (url) {
+    while (url && pageCount < MAX_SET_PAGES) {
+        pageCount++;
         const res = await fetchWithRetry(url, {
             headers: DEFAULT_HEADERS,
             timeoutMs: 15000
@@ -123,7 +128,8 @@ async function fetchSetCards(setCode, options = {}) {
 
         if (!res.ok) {
             const errBody = await res.text().catch(() => "");
-            throw new Error(`Failed to fetch cards for set "${cleanCode}" (HTTP ${res.status}): ${errBody}`);
+            console.warn(`[WARN] Scryfall returned HTTP ${res.status} for set "${cleanCode}":`, errBody.slice(0, 200));
+            throw new Error(`Failed to fetch cards for set "${cleanCode}" (HTTP ${res.status})`);
         }
 
         const data = await res.json();
@@ -131,7 +137,12 @@ async function fetchSetCards(setCode, options = {}) {
             allRawCards.push(...data.data);
         }
 
-        url = data.has_more ? data.next_page : null;
+        const nextPage = data.has_more ? data.next_page : null;
+        if (typeof nextPage === "string" && nextPage.startsWith("https://api.scryfall.com/")) {
+            url = nextPage;
+        } else {
+            url = null;
+        }
         if (url) {
             // Respect Scryfall rate limit (50-100ms)
             await new Promise(r => setTimeout(r, 80));
@@ -287,7 +298,8 @@ function buildCollectionLookup(collectionItems = [], setList = cachedSets) {
             (typeof cardInfo.edition === 'string' ? cardInfo.edition : '') ||
             ""
         );
-        const setCode = resolveSetCode(rawSet, setList);
+        const resolvedSetCode = resolveSetCode(rawSet, setList);
+        const setCode = SET_CODE_RE.test(resolvedSetCode) ? resolvedSetCode : "";
         const collectorNumber = (
             cardInfo.collectorNumber ||
             cardInfo.collector_number ||
@@ -305,7 +317,11 @@ function buildCollectionLookup(collectionItems = [], setList = cachedSets) {
         const finish = normalizeFinishString(rawMod, rawFoil);
         const isFoil = finish !== "Normal";
 
-        const imageUrl = cardInfo.images?.normal || cardInfo.scryfall_image || (setCode && collectorNumber ? `https://api.scryfall.com/cards/${setCode.toLowerCase()}/${collectorNumber}?format=image` : "");
+        const safeCollectorForUrl = COLLECTOR_NUMBER_RE.test(collectorNumber) ? collectorNumber : "";
+        const candidateImageUrl = cardInfo.images?.normal || cardInfo.scryfall_image || "";
+        const imageUrl = isSafeHttpsUrl(candidateImageUrl)
+            ? candidateImageUrl.trim()
+            : (setCode && safeCollectorForUrl ? `https://api.scryfall.com/cards/${setCode}/${safeCollectorForUrl}?format=image` : "");
 
         const printDetail = {
             cleanName,
@@ -780,6 +796,9 @@ async function compareCollectionToSet({
 }
 
 module.exports = {
+    SET_CODE_RE,
+    normalizeSetCode,
+    resolveSetCode,
     fetchAllSets,
     fetchSetCards,
     buildCollectionLookup,

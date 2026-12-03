@@ -6,7 +6,8 @@
     "shell": "firebase functions:shell",
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
-    "logs": "firebase functions:log"
+    "logs": "firebase functions:log",
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": "22"
@@ -15,12 +16,11 @@
   "dependencies": {
     "firebase-admin": "^12.1.0",
     "firebase-functions": "^5.0.1",
-    "@google/genai": "^2.18.0",
-    "axios": "^1.18.1"
+    "@google/genai": "^2.18.0"
   },
   "devDependencies": {
     "firebase-functions-test": "^3.2.0"
   },
   "private": true,
-  "version": "12.2"
+  "version": "12.3"
 }

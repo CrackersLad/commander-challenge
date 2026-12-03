@@ -1,2 +1,7 @@
 node_modules/
 *.local
+.env
+.env.*
+!.env.example
+.runtimeconfig.json
+firebase-debug.log*
