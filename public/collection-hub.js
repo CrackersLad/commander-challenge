@@ -68,16 +68,19 @@
 
         async function getProtectedAuthHeaders(extraHeaders = {}) {
             const authObj = (typeof window !== 'undefined' && window.auth) ? window.auth : null;
-            if (typeof window !== 'undefined' && window.MTGSecurity && typeof window.MTGSecurity.getAuthHeaders === 'function') {
-                const userObj = (authObj && authObj.currentUser) || (typeof window !== 'undefined' ? window.currentUser : null);
-                if (userObj) {
-                    return window.MTGSecurity.getAuthHeaders({ currentUser: userObj }, extraHeaders);
-                }
+            let userObj = (authObj && authObj.currentUser) || (typeof window !== 'undefined' ? window.currentUser : null);
+            if (!userObj && authObj && typeof authObj.authStateReady === 'function') {
+                try {
+                    await authObj.authStateReady();
+                    userObj = authObj.currentUser || (typeof window !== 'undefined' ? window.currentUser : null);
+                } catch (_) {}
+            }
+            if (typeof window !== 'undefined' && window.MTGSecurity && typeof window.MTGSecurity.getAuthHeaders === 'function' && userObj) {
+                return window.MTGSecurity.getAuthHeaders({ currentUser: userObj }, extraHeaders);
             }
             const headers = { ...(extraHeaders || {}) };
-            const user = (authObj && authObj.currentUser) || (typeof window !== 'undefined' ? window.currentUser : null);
-            if (user && typeof user.getIdToken === 'function') {
-                const token = await user.getIdToken();
+            if (userObj && typeof userObj.getIdToken === 'function') {
+                const token = await userObj.getIdToken();
                 if (token) headers.Authorization = `Bearer ${token}`;
             }
             return headers;
@@ -279,6 +282,31 @@
         let syncTradeTimeout = null;
         let syncPrefsTimeout = null;
 
+        function sanitizeSavedCollectionForCloud(meta) {
+            if (!meta || typeof meta !== 'object') return null;
+            const sourceType = meta.sourceType === 'csv' ? 'csv' : (meta.sourceType === 'archidekt' ? 'archidekt' : null);
+            if (!sourceType) return null;
+            const clean = {
+                sourceType,
+                updatedAt: Number(meta.updatedAt) || Date.now()
+            };
+            if (typeof meta.fileName === 'string' && meta.fileName.trim()) {
+                clean.fileName = meta.fileName.trim().slice(0, 256);
+            }
+            if (typeof meta.collectionId === 'string' && meta.collectionId.trim()) {
+                clean.collectionId = meta.collectionId.trim().slice(0, 64);
+            } else if (typeof meta.collectionId === 'number' && Number.isFinite(meta.collectionId)) {
+                clean.collectionId = String(meta.collectionId).slice(0, 64);
+            }
+            if (typeof meta.collectionName === 'string' && meta.collectionName.trim()) {
+                clean.collectionName = meta.collectionName.trim().slice(0, 200);
+            }
+            if (typeof meta.cardCount === 'number' && Number.isFinite(meta.cardCount) && meta.cardCount >= 0) {
+                clean.cardCount = Math.min(200000, Math.round(meta.cardCount));
+            }
+            return clean;
+        }
+
         function syncCollectionPrefsToCloud() {
             const user = currentAuthUser || getUnifiedUser();
             if (!user || user.isAnonymous) return;
@@ -288,6 +316,7 @@
             syncPrefsTimeout = setTimeout(async () => {
                 const collId = document.getElementById('collectionId')?.value.trim() || localStorage.getItem('archidekt_collectionId') || '';
                 const remoteIds = Array.from(activeDeckIds).filter(id => id && !String(id).startsWith('custom:')).join(',');
+                const savedMeta = sanitizeSavedCollectionForCloud(typeof getCollectionMetadata === 'function' ? getCollectionMetadata() : null);
                 const payload = {
                     collectionId: collId,
                     deckIds: remoteIds,
@@ -295,6 +324,9 @@
                     customDecks: customPastedDecks || [],
                     updatedAt: Date.now()
                 };
+                if (savedMeta) {
+                    payload.savedCollection = savedMeta;
+                }
 
                 try {
                     localStorage.setItem(`archidekt_cloud_sync_${user.uid}`, JSON.stringify(payload));
@@ -347,6 +379,7 @@
             }
             const collId = document.getElementById('collectionId')?.value.trim() || localStorage.getItem('archidekt_collectionId') || '';
             const deckIds = Array.from(activeDeckIds).filter(id => id && !String(id).startsWith('custom:')).join(',');
+            const savedMeta = sanitizeSavedCollectionForCloud(typeof getCollectionMetadata === 'function' ? getCollectionMetadata() : null);
             const syncPayload = {
                 collectionId: collId,
                 deckIds: deckIds,
@@ -354,6 +387,9 @@
                 customDecks: customPastedDecks || [],
                 updatedAt: Date.now()
             };
+            if (savedMeta) {
+                syncPayload.savedCollection = savedMeta;
+            }
             const tradePayload = {
                 haves: tradeBinder?.haves || [],
                 wants: tradeBinder?.wants || [],
@@ -428,8 +464,25 @@
                             const localMeta = typeof getCollectionMetadata === 'function' ? getCollectionMetadata() : null;
                             if (!localMeta || (cloudVal.savedCollection.updatedAt || 0) >= (localMeta.updatedAt || 0)) {
                                 if (typeof saveCollectionMetadata === 'function') {
-                                    saveCollectionMetadata(cloudVal.savedCollection);
+                                    saveCollectionMetadata(cloudVal.savedCollection, { skipCloudWrite: true });
                                 }
+                            }
+                            if (typeof updateCollectionStatusBadge === 'function') updateCollectionStatusBadge();
+                            if (cloudVal.savedCollection.sourceType === 'archidekt' && cloudVal.savedCollection.collectionId && (!currentCollectionData || currentCollectionData.length === 0)) {
+                                AppStorage.loadArchidektCollectionAsync(cloudVal.savedCollection.collectionId).then(stored => {
+                                    if (stored && stored.length > 0 && (!currentCollectionData || currentCollectionData.length === 0)) {
+                                        currentCollectionData = stored;
+                                        if (typeof updateCollectionStatusBadge === 'function') updateCollectionStatusBadge();
+                                    }
+                                }).catch(() => {});
+                            } else if (cloudVal.savedCollection.sourceType === 'csv' && (!currentCollectionData || currentCollectionData.length === 0)) {
+                                AppStorage.loadCsvAsync().then(storedCsv => {
+                                    if (storedCsv && storedCsv.length > 0 && (!currentCollectionData || currentCollectionData.length === 0)) {
+                                        cachedParsedCsv = storedCsv;
+                                        currentCollectionData = storedCsv;
+                                        if (typeof updateCollectionStatusBadge === 'function') updateCollectionStatusBadge();
+                                    }
+                                }).catch(() => {});
                             }
                         }
 
@@ -1006,8 +1059,8 @@
                     const raw = localStorage.getItem(key);
                     if (!raw) return null;
                     const parsed = JSON.parse(raw);
-                    // 8 hour cache validity
-                    if (Date.now() - (parsed.timestamp || 0) < 8 * 60 * 60 * 1000 && Array.isArray(parsed.cards)) {
+                    // Persist saved collection until user explicitly refreshes or clears it
+                    if (parsed && Array.isArray(parsed.cards) && parsed.cards.length > 0) {
                         return parsed.cards.map(c => {
                             const s = (c.set || c.setCode || '').toLowerCase();
                             const num = (c.collectorNumber || c.collector_number || c.number || '').toString().trim();
@@ -1039,7 +1092,7 @@
                     const cleanId = String(id).trim();
                     const key = `archidekt_coll_${cleanId}`;
                     const stored = await idbGet(key);
-                    if (stored && Array.isArray(stored.cards) && (Date.now() - (stored.timestamp || 0) < 8 * 60 * 60 * 1000)) {
+                    if (stored && Array.isArray(stored.cards) && stored.cards.length > 0) {
                         return stored.cards.map(c => {
                             const s = (c.set || c.setCode || '').toLowerCase();
                             const num = (c.collectorNumber || c.collector_number || c.number || '').toString().trim();
@@ -1341,18 +1394,23 @@
             }
         }
 
-        async function saveCollectionMetadata(meta) {
+        async function saveCollectionMetadata(meta, opts = {}) {
             try {
                 if (!meta) return;
-                meta.updatedAt = meta.updatedAt || Date.now();
-                localStorage.setItem('archidekt_collection_meta', JSON.stringify(meta));
+                const cleanMeta = sanitizeSavedCollectionForCloud(meta) || { ...meta, updatedAt: meta.updatedAt || Date.now() };
+                localStorage.setItem('archidekt_collection_meta', JSON.stringify(cleanMeta));
                 if (typeof idbSet === 'function') {
-                    await idbSet('archidekt_collection_meta', meta);
+                    await idbSet('archidekt_collection_meta', cleanMeta);
                 }
-                const user = currentAuthUser || getUnifiedUser();
-                if (user && !user.isAnonymous && window.db && window.firebaseSet && window.firebaseRef) {
-                    await window.firebaseSet(window.firebaseRef(window.db, `users/${user.uid}/collectionPrefs/savedCollection`), meta);
-                    await window.firebaseSet(window.firebaseRef(window.db, `users/${user.uid}/collectionPrefs/updatedAt`), meta.updatedAt);
+                if (typeof window.updateCommandDeckVaultKpi === 'function') {
+                    window.updateCommandDeckVaultKpi();
+                }
+                if (!opts.skipCloudWrite) {
+                    const user = currentAuthUser || getUnifiedUser();
+                    if (user && !user.isAnonymous && window.db && window.firebaseSet && window.firebaseRef) {
+                        await window.firebaseSet(window.firebaseRef(window.db, `users/${user.uid}/collectionPrefs/savedCollection`), cleanMeta);
+                        await window.firebaseSet(window.firebaseRef(window.db, `users/${user.uid}/collectionPrefs/updatedAt`), cleanMeta.updatedAt);
+                    }
                 }
             } catch (e) {
                 console.warn("Could not save collection metadata:", e);
@@ -2927,7 +2985,7 @@
                 let popularDecks = [];
 
                 try {
-                    const res = await fetch('./commander-precons.json?v=12.7');
+                    const res = await fetch('./commander-precons.json?v=12.8');
                     if (res.ok) {
                         const preconsData = await res.json();
                         if (Array.isArray(preconsData) && preconsData.length > 0) {
@@ -2963,7 +3021,7 @@
                 }
 
                 try {
-                    const popRes = await fetch('./archidekt-popular-decks.json?v=12.7');
+                    const popRes = await fetch('./archidekt-popular-decks.json?v=12.8');
                     if (popRes.ok) {
                         const popData = await popRes.json();
                         if (Array.isArray(popData) && popData.length > 0) {
@@ -6423,7 +6481,10 @@
                         if (typeof updateCollectionStatusBadge === 'function') updateCollectionStatusBadge();
                     }
                 } else if (meta && meta.sourceType === 'csv') {
-                    const storedCsv = AppStorage.loadCsv();
+                    let storedCsv = AppStorage.loadCsv();
+                    if (!storedCsv || storedCsv.length === 0) {
+                        storedCsv = await AppStorage.loadCsvAsync();
+                    }
                     if (storedCsv && storedCsv.length > 0) {
                         cachedParsedCsv = storedCsv;
                         currentCollectionData = storedCsv;
@@ -6571,13 +6632,32 @@
                 }
             }, 300);
 
+            // For Archidekt collections (collectionId present), let the server read from its fast RTDB cache
+            // instead of uploading thousands of enriched card objects (prevents 413 Payload Too Large & 504 timeouts).
+            // For CSV collections, send a slimmed array containing only fields needed for comparison.
+            const slimCollectionPayload = (!collectionId && Array.isArray(collectionCsvData) && collectionCsvData.length > 0)
+                ? collectionCsvData.map(c => ({
+                    name: c.name || c.card?.oracleCard?.name || c.card?.name || '',
+                    quantity: Number(c.quantity || c.owned || c.count) || 1,
+                    set: (c.set || c.setCode || '').toLowerCase(),
+                    collectorNumber: String(c.collectorNumber || c.collector_number || c.number || '').trim(),
+                    finish: c.finish || (c.isFoil || c.foil ? 'Foil' : 'Normal'),
+                    isFoil: Boolean(c.isFoil || c.foil),
+                    ...(Array.isArray(c.colors) && c.colors.length ? { colors: c.colors } : {}),
+                    ...(c.typeLine ? { typeLine: c.typeLine } : {}),
+                    ...(c.manaCost ? { manaCost: c.manaCost } : {}),
+                    ...(c.isCommander ? { isCommander: true } : {}),
+                    ...(c.edhrecRank ? { edhrecRank: c.edhrecRank } : {})
+                })).filter(c => c.name)
+                : null;
+
             const payload = {
-                collectionId,
+                collectionId: collectionId || undefined,
                 deckIds,
                 customDecks: customPastedDecks,
                 includeSideboards,
                 includeBasicLands,
-                collectionData: collectionCsvData,
+                ...(slimCollectionPayload ? { collectionData: slimCollectionPayload } : {}),
                 sortCommanders: true
             };
 
@@ -10120,7 +10200,16 @@
             const urlSetCode = params.get('setCode') || localStorage.getItem('archidekt_selectedSetCode');
             const savedDeckIds = localStorage.getItem('archidekt_deckIds');
             const savedCollectionId = localStorage.getItem('archidekt_collectionId');
-            const savedMeta = typeof getCollectionMetadata === 'function' ? getCollectionMetadata() : null;
+            let savedMeta = typeof getCollectionMetadata === 'function' ? getCollectionMetadata() : null;
+            if (!savedMeta && typeof idbGet === 'function') {
+                try {
+                    const idbMeta = await idbGet('archidekt_collection_meta');
+                    if (idbMeta && typeof idbMeta === 'object') {
+                        savedMeta = idbMeta;
+                        localStorage.setItem('archidekt_collection_meta', JSON.stringify(idbMeta));
+                    }
+                } catch (_) {}
+            }
 
             let initialDeckIds = urlDeckIds || savedDeckIds;
             if (initialDeckIds) {
@@ -10140,10 +10229,11 @@
                 collectionInput.value = savedCollectionId;
             } else if (savedMeta && savedMeta.sourceType === 'archidekt' && savedMeta.collectionId) {
                 collectionInput.value = savedMeta.collectionId;
+                localStorage.setItem('archidekt_collectionId', savedMeta.collectionId);
             }
             toggleCollectionInputs();
 
-            // Try restoring cached Archidekt collection into memory for sub-second lookups
+            // Try restoring cached Archidekt or CSV collection into memory for sub-second lookups
             const initialCollId = collectionInput.value.trim() || (savedMeta && savedMeta.sourceType === 'archidekt' ? savedMeta.collectionId : '');
             if (initialCollId && (!currentCollectionData || currentCollectionData.length === 0)) {
                 let storedColl = AppStorage.loadArchidektCollection(initialCollId);
@@ -10153,8 +10243,17 @@
                 if (storedColl && storedColl.length > 0) {
                     currentCollectionData = storedColl;
                 }
+            } else if (savedMeta && savedMeta.sourceType === 'csv' && (!currentCollectionData || currentCollectionData.length === 0)) {
+                const storedCsv = await AppStorage.loadCsvAsync();
+                if (storedCsv && storedCsv.length > 0) {
+                    cachedParsedCsv = storedCsv;
+                    currentCollectionData = storedCsv;
+                }
             }
             updateCollectionStatusBadge();
+            if (typeof window.updateCommandDeckVaultKpi === 'function') {
+                window.updateCommandDeckVaultKpi();
+            }
 
             const urlSideboards = params.get('includeSideboards');
             const urlLands = params.get('includeBasicLands');
@@ -10539,7 +10638,7 @@
         window.loadSampleDemoCollection = async function() {
             try {
                 showToast("✨ Loading Instant Demo Collection (250+ EDH Staples & Commanders)...");
-                const res = await fetch('./commander-cards-cache.json?v=12.7');
+                const res = await fetch('./commander-cards-cache.json?v=12.8');
                 const cacheObj = res.ok ? await res.json() : {};
                 const entries = Object.entries(cacheObj);
 

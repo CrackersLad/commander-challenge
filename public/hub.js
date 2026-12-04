@@ -1,7 +1,7 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.7';
+import { db, auth, functions } from './firebase-setup.js?v=12.8';
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.7';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.8';
 
 export function initHubModule(utils, state, coreUi) {
     const { playSound, switchView, sanitizeHTML, getRoomCreationTime, getArchives, showToast, getColorBadges } = utils;
@@ -251,7 +251,7 @@ export function initHubModule(utils, state, coreUi) {
     async function loadPreconData() {
         if (localPrecons && localPrecons.length > 0) return localPrecons;
         try {
-            const res = await fetch('./commander-precons.json?v=12.7');
+            const res = await fetch('./commander-precons.json?v=12.8');
             if (res.ok) {
                 localPrecons = await res.json();
                 return localPrecons;

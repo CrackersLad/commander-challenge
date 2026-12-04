@@ -8,10 +8,10 @@
 // 6. Winchester Draft (2 players, 6 packs, 4 face-up piles, open draft)
 // 7. Rochester / Face-Up Open Draft (1 pack face-up, snake pick order)
 
-import { db, auth } from './firebase-setup.js?v=12.7';
+import { db, auth } from './firebase-setup.js?v=12.8';
 import { ref, get, set, update, onValue, off, remove } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.7';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.8';
 import { 
     fetchSetBoosterCards, 
     generateBoosterPack, 
@@ -22,7 +22,7 @@ import {
     getCardPrice,
     formatCurrency,
     getSetBasicLands 
-} from './booster-simulator.js?v=12.7';
+} from './booster-simulator.js?v=12.8';
 
 // Realtime Database Path for Booster Drafts
 const getDraftDbPath = (suffix = '') => suffix ? `booster_drafts/${suffix}` : 'booster_drafts';
