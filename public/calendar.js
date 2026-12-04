@@ -1,6 +1,6 @@
-import { db } from './firebase-setup.js?v=12.3';
+import { db } from './firebase-setup.js?v=12.4';
 import { ref, get, update, remove, onValue } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
-import { escapeHtml } from './security-utils.js?v=12.3';
+import { escapeHtml } from './security-utils.js?v=12.4';
 
 export function initCalendarModule(utils, state) {
     const { playSound, showToast } = utils;

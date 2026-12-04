@@ -208,6 +208,9 @@ test('firebase.json configures security headers, CSP, asset ignores, Forge CORS 
 
   for (const origin of [
     'https://www.gstatic.com',
+    'https://apis.google.com',
+    'https://accounts.google.com',
+    'https://commander-challenge.firebaseapp.com',
     'https://*.firebasedatabase.app',
     'https://us-central1-commander-challenge.cloudfunctions.net',
     'https://comparedecks-v3miuc3wbq-uc.a.run.app',
@@ -223,6 +226,23 @@ test('firebase.json configures security headers, CSP, asset ignores, Forge CORS 
   ]) {
     assert.ok(csp.includes(origin), `CSP must allow verified active origin ${origin}`);
   }
+
+  // Regression guard: Firebase OAuth popup/iframe requires https://apis.google.com in script-src & frame-src
+  const cspDirectives = Object.fromEntries(
+    csp.split(';').map((d) => d.trim()).filter(Boolean).map((d) => {
+      const [name, ...vals] = d.split(/\s+/);
+      return [name, vals];
+    })
+  );
+  assert.ok(
+    cspDirectives['script-src']?.includes('https://apis.google.com'),
+    'CSP script-src must allow https://apis.google.com for Firebase Google/OAuth popup sign-in'
+  );
+  assert.ok(
+    cspDirectives['frame-src']?.includes('https://commander-challenge.firebaseapp.com') &&
+    cspDirectives['frame-src']?.includes('https://accounts.google.com'),
+    'CSP frame-src must allow Firebase authDomain and Google OAuth iframe origins'
+  );
 
   // Forge rules must NOT emit Access-Control-Allow-Origin: *
   for (const target of ['/forge-engine/patches.jar', '/forge-engine/**']) {

@@ -1,9 +1,9 @@
-import { app, db, auth, functions, googleProvider, discordProvider } from './firebase-setup.js?v=12.3';
+import { app, db, auth, functions, googleProvider, discordProvider } from './firebase-setup.js?v=12.4';
 import { ref, get, update, onValue } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 import { signInWithPopup, signOut, onAuthStateChanged, signInAnonymously, linkWithPopup, signInWithCredential, GoogleAuthProvider, OAuthProvider, linkWithCredential, signInWithRedirect, linkWithRedirect, getRedirectResult } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
 import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-messaging.js";
-import { safeHttpUrl, clearAuthSessionStorage } from './security-utils.js?v=12.3';
+import { safeHttpUrl, clearAuthSessionStorage } from './security-utils.js?v=12.4';
 
 export function initAuthModule(utils, state) {
     const { playSound, showToast } = utils;
@@ -389,19 +389,19 @@ export function initAuthModule(utils, state) {
                 await signInWithPopup(auth, provider);
             }
         } catch (e) {
-            if (e.code === 'auth/credential-already-in-use') {
+            if (e.code === 'auth/credential-already-in-use' || e.code === 'auth/email-already-in-use') {
                 try {
                     const credential = provider.providerId === 'google.com' 
                         ? GoogleAuthProvider.credentialFromError(e) 
                         : OAuthProvider.credentialFromError(e);
                     
+                    resetSessionForAccountSwitch(null);
                     if (credential) {
-                        resetSessionForAccountSwitch(null);
                         await signInWithCredential(auth, credential);
-                        showToast("Logged into existing account.", false, 3000, true);
                     } else {
-                        showToast("Account already exists. Please sign out of guest to log in.", true);
+                        await signInWithPopup(auth, provider);
                     }
+                    showToast("Logged into existing account.", false, 3000, true);
                 } catch (err) {
                     if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') {
                         showToast("Login failed: " + err.message, true);
