@@ -1,7 +1,7 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.6';
+import { db, auth, functions } from './firebase-setup.js?v=12.7';
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.6';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.7';
 
 export function initHubModule(utils, state, coreUi) {
     const { playSound, switchView, sanitizeHTML, getRoomCreationTime, getArchives, showToast, getColorBadges } = utils;
@@ -251,7 +251,7 @@ export function initHubModule(utils, state, coreUi) {
     async function loadPreconData() {
         if (localPrecons && localPrecons.length > 0) return localPrecons;
         try {
-            const res = await fetch('./commander-precons.json?v=12.6');
+            const res = await fetch('./commander-precons.json?v=12.7');
             if (res.ok) {
                 localPrecons = await res.json();
                 return localPrecons;
@@ -613,7 +613,9 @@ export function initHubModule(utils, state, coreUi) {
                             ? [currentUid, data.players[currentUid]]
                             : Object.entries(data.players).find(([, p]) => p && p.uid === currentUid);
                         const hostPlayer = Object.values(data.players).find(p => p && (p.uid === data.hostUid || p.isHost));
-                        const isBlindHidden = Boolean(data.settings?.blindDraft && !data.settings?.revealed);
+                        const pVals = Object.values(data.players || {});
+                        const allLocked = data.settings?.revealed === true || (pVals.length > 0 && pVals.every(p => p && p.selected));
+                        const isBlindHidden = Boolean(data.settings?.blindDraft === true && !allLocked);
                         const playersPreview = Object.entries(data.players).map(([pId, p]) => {
                             const isMe = pId === currentUid || p?.uid === currentUid;
                             const hidePick = isBlindHidden && !isMe;

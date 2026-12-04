@@ -1825,7 +1825,8 @@ exports.getMyRooms = onCall({ cors: getAllowedOrigins() }, async (request) => {
         }
 
         const hostPlayer = playerList.find(p => p && (p.uid === effectiveHostUid || p.isHost));
-        const isBlindHidden = Boolean(item.settings.blindDraft && !item.settings.revealed);
+        const allLocked = item.settings.revealed === true || (playerList.length > 0 && playerList.every(p => p && typeof p.selected === "string" && p.selected.trim()));
+        const isBlindHidden = Boolean(item.settings.blindDraft === true && !allLocked);
         const playersPreview = Object.entries(item.players || {})
             .filter(([, p]) => isPlainObject(p))
             .map(([pId, p]) => {

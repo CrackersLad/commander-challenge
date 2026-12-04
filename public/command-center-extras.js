@@ -6,7 +6,7 @@
 // 4. Landing Hub Quick Category Filter
 // ============================================================================
 
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.6';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.7';
 
 let utilsRef = null;
 let stateRef = null;

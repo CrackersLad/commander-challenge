@@ -2,7 +2,7 @@
 // Real-time market pricing (TCGplayer USD, Cardmarket EUR, MTGO TIX)
 // Realistic pack collation, foils, showcase variants, and profit/loss analytics
 
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.6';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.7';
 
 let setCache = new Map(); // setCode -> { cards, rarities, info }
 let currentSimulation = null;
