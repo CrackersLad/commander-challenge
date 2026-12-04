@@ -1,7 +1,7 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.5';
+import { db, auth, functions } from './firebase-setup.js?v=12.6';
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.5';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.6';
 
 export function initHubModule(utils, state, coreUi) {
     const { playSound, switchView, sanitizeHTML, getRoomCreationTime, getArchives, showToast, getColorBadges } = utils;
@@ -251,7 +251,7 @@ export function initHubModule(utils, state, coreUi) {
     async function loadPreconData() {
         if (localPrecons && localPrecons.length > 0) return localPrecons;
         try {
-            const res = await fetch('./commander-precons.json?v=12.5');
+            const res = await fetch('./commander-precons.json?v=12.6');
             if (res.ok) {
                 localPrecons = await res.json();
                 return localPrecons;
@@ -613,14 +613,38 @@ export function initHubModule(utils, state, coreUi) {
                             ? [currentUid, data.players[currentUid]]
                             : Object.entries(data.players).find(([, p]) => p && p.uid === currentUid);
                         const hostPlayer = Object.values(data.players).find(p => p && (p.uid === data.hostUid || p.isHost));
+                        const isBlindHidden = Boolean(data.settings?.blindDraft && !data.settings?.revealed);
+                        const playersPreview = Object.entries(data.players).map(([pId, p]) => {
+                            const isMe = pId === currentUid || p?.uid === currentUid;
+                            const hidePick = isBlindHidden && !isMe;
+                            return {
+                                id: pId,
+                                name: p?.name || 'Player',
+                                isHost: p?.uid === data.hostUid || pId === data.hostUid || p?.isHost === true,
+                                isMe,
+                                selected: hidePick ? null : (p?.selected || null),
+                                image: hidePick ? null : (p?.image || null),
+                                hasPicked: Boolean(p?.selected),
+                                blindHidden: hidePick,
+                                hasDeck: Boolean(p?.deck),
+                                deckPrice: typeof p?.deckPrice === 'number' ? p.deckPrice : (typeof p?.lockedDeckPrice === 'number' ? p.lockedDeckPrice : null),
+                                deckSize: typeof p?.deckSize === 'number' ? p.deckSize : null,
+                                isLegal: typeof p?.isLegal === 'boolean' ? p.isLegal : null
+                            };
+                        });
                         return {
                             code,
                             createdAt: getRoomCreationTime(data) || 0,
                             status: data.settings?.status || 'waiting',
+                            currency: data.settings?.currency || 'eur',
+                            deckBudget: data.settings?.deckBudget ?? data.settings?.budget ?? null,
+                            blindDraft: Boolean(data.settings?.blindDraft),
+                            revealed: Boolean(data.settings?.revealed),
                             playerCount: Object.keys(data.players).length,
                             hostName: hostPlayer?.name || 'Unknown',
                             isHost: data.hostUid === currentUid,
-                            myPlayerId: myEntry ? myEntry[0] : currentUid
+                            myPlayerId: myEntry ? myEntry[0] : currentUid,
+                            players: playersPreview
                         };
                     } catch (_) {
                         return null;
@@ -630,61 +654,200 @@ export function initHubModule(utils, state, coreUi) {
                 roomSummaries = roomSnaps.filter(Boolean);
             }
 
+            const podTitleEl = document.getElementById('cdPodTitle');
+            const podCodePillEl = document.getElementById('cdPodCodePill');
+            const podStepsEl = document.getElementById('cdPodSteps');
+            const podActionBtn = document.getElementById('cdPodActionBtn');
+
+            const resetPodHeader = () => {
+                if (podTitleEl) podTitleEl.textContent = 'Your Playgroup Pods';
+                if (podCodePillEl) {
+                    podCodePillEl.textContent = '';
+                    podCodePillEl.style.display = 'none';
+                }
+                if (podStepsEl) {
+                    podStepsEl.querySelectorAll('span').forEach(s => s.classList.toggle('on', s.dataset.step === 'lock'));
+                }
+                if (podActionBtn) {
+                    podActionBtn.textContent = 'New room';
+                    podActionBtn.className = 'secondary-btn cd-btn-xs';
+                    podActionBtn.onclick = () => document.getElementById('createBtn')?.click();
+                }
+            };
+
             listEl.removeAttribute('aria-busy');
             if (roomSummaries.length === 0) {
+                resetPodHeader();
                 renderEmptyPlaygroups(listEl);
                 container.style.display = '';
                 if (sideBadge) sideBadge.style.display = 'none';
                 return;
             }
 
+            // Deduplicate and sort newest first
+            const uniqueRooms = [];
+            const seenCodes = new Set();
+            roomSummaries.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            roomSummaries.forEach(r => {
+                const c = r.code || r.roomId;
+                if (c && !seenCodes.has(c)) {
+                    seenCodes.add(c);
+                    uniqueRooms.push({ ...r, code: c });
+                }
+            });
+
             if (sideBadge) {
-                sideBadge.textContent = String(roomSummaries.length);
+                sideBadge.textContent = String(uniqueRooms.length);
                 sideBadge.style.display = 'inline-block';
             }
 
-            roomSummaries.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            const statRoomsEl = document.getElementById('stat-rooms');
+            if (statRoomsEl && (statRoomsEl.textContent === '0' || statRoomsEl.textContent === '--')) {
+                statRoomsEl.textContent = String(uniqueRooms.length);
+            }
 
-            listEl.innerHTML = '';
-            const renderedCodes = new Set();
-            roomSummaries.forEach(room => {
-                const code = room.code || room.roomId;
-                if (!code || renderedCodes.has(code)) return;
-                renderedCodes.add(code);
+            const openPodRoom = (room) => {
+                playSound('sfx-click');
+                state.currentRoom = room.code;
+                localStorage.setItem('roomCode', room.code);
+                state.isHost = room.isHost === true;
+                const resolvedPlayerId = room.myPlayerId || currentUid;
+                if (resolvedPlayerId) {
+                    state.currentPlayerId = resolvedPlayerId;
+                    localStorage.setItem('playerId', resolvedPlayerId);
+                }
+                room.status === 'rolling' ? initDashboard() : initLobby();
+            };
 
-                const hostName = room.hostName || "Unknown";
-                const playerCount = Number(room.playerCount) || 0;
-                const status = room.status === 'rolling' ? 'Drafting' : 'Waiting';
-                const statusColor = status === 'Drafting' ? 'var(--reroll)' : '#2ecc71';
+            const preferredCode = localStorage.getItem('roomCode');
+            let activeIndex = Math.max(0, uniqueRooms.findIndex(r => r.code === preferredCode));
 
-                const btn = document.createElement('div');
-                btn.className = 'playgroup-rejoin-card';
+            const renderActivePod = () => {
+                const room = uniqueRooms[activeIndex] || uniqueRooms[0];
+                const players = Array.isArray(room.players) ? room.players : [];
+                const currSym = room.currency === 'usd' ? '$' : '€';
 
-                btn.innerHTML = `
-                    <div class="playgroup-card-left">
-                        <span class="playgroup-card-code">${escapeHtml(code)}</span>
-                        <span class="playgroup-card-players"><svg class="ui-icon" aria-hidden="true"><use href="#ico-users"></use></svg> ${playerCount}/6 Players</span>
-                    </div>
-                    <div class="playgroup-card-right">
-                        <div class="playgroup-card-host">Host: <span>${escapeHtml(hostName)}</span></div>
-                        <div class="playgroup-card-status" style="color:${statusColor}; border-color:${statusColor};">${status}</div>
-                    </div>
-                `;
+                // Determine real pod phase for step pills
+                const allPicked = players.length > 0 && players.every(p => p.hasPicked);
+                const allDecks = players.length > 0 && players.every(p => p.hasDeck);
+                const activeStep = room.status !== 'rolling'
+                    ? 'rules'
+                    : (allDecks ? 'simulate' : (allPicked ? 'lock' : 'roll'));
 
-                btn.onclick = () => {
-                    playSound('sfx-click');
-                    state.currentRoom = code;
-                    localStorage.setItem('roomCode', code);
-                    state.isHost = room.isHost === true;
-                    const resolvedPlayerId = room.myPlayerId || currentUid;
-                    if (resolvedPlayerId) {
-                        state.currentPlayerId = resolvedPlayerId;
-                        localStorage.setItem('playerId', resolvedPlayerId);
-                    }
-                    room.status === 'rolling' ? initDashboard() : initLobby();
-                };
-                listEl.appendChild(btn);
-            });
+                if (podTitleEl) {
+                    const hostLabel = room.hostName && room.hostName !== 'Unknown' ? `${room.hostName}'s Pod` : 'Active Playgroup Pod';
+                    podTitleEl.textContent = hostLabel;
+                }
+                if (podCodePillEl) {
+                    podCodePillEl.textContent = room.code.split('').join(' ');
+                    podCodePillEl.style.display = 'inline-flex';
+                }
+                if (podStepsEl) {
+                    podStepsEl.querySelectorAll('span').forEach(s => {
+                        s.classList.toggle('on', s.dataset.step === activeStep);
+                    });
+                }
+                if (podActionBtn) {
+                    podActionBtn.textContent = 'Open room';
+                    podActionBtn.className = 'select-btn cd-btn-xs';
+                    podActionBtn.onclick = () => openPodRoom(room);
+                }
+
+                listEl.innerHTML = '';
+
+                if (players.length > 0) {
+                    const grid = document.createElement('div');
+                    grid.className = 'cd-pod-cmdr-grid';
+
+                    players.forEach(p => {
+                        const card = document.createElement('div');
+                        card.className = 'cd-pod-cmdr-card';
+                        card.title = `Open room ${room.code}`;
+                        card.onclick = () => openPodRoom(room);
+
+                        const safeImg = safeHttpUrl(p.image, '');
+                        const isBlind = Boolean(p.blindHidden && p.hasPicked);
+                        const cmdrLabel = isBlind
+                            ? 'Secret Commander'
+                            : (p.selected || (room.status === 'rolling' ? 'Rolling commander…' : 'In lobby'));
+                        const playerLabel = p.isMe ? `${p.name} (you)` : p.name;
+
+                        let barPct = 22;
+                        let barClass = '';
+                        let statusClass = '';
+                        let statusText = room.status === 'rolling' ? 'Choosing…' : 'Waiting in lobby';
+
+                        if (p.hasDeck) {
+                            barPct = 100;
+                            barClass = 'is-ready';
+                            statusClass = 'is-ready';
+                            const priceStr = typeof p.deckPrice === 'number' ? `${currSym}${p.deckPrice.toFixed(2)}` : 'Deck';
+                            statusText = `${priceStr} · Ready`;
+                        } else if (p.hasPicked) {
+                            barPct = 62;
+                            statusClass = 'is-building';
+                            statusText = isBlind ? 'Locked · Secret' : (typeof p.deckSize === 'number' ? `${p.deckSize}/100 · Building` : 'Commander locked');
+                        }
+
+                        const badgeHtml = p.isHost
+                            ? '<span class="cd-pod-cmdr-badge is-host">Host</span>'
+                            : (p.hasDeck ? '<span class="cd-pod-cmdr-badge">Ready</span>' : '');
+
+                        const artHtml = safeImg
+                            ? `<div class="cd-pod-cmdr-art"><img src="${escapeHtml(safeImg)}" alt="${escapeHtml(cmdrLabel)}" loading="lazy">${badgeHtml}</div>`
+                            : `<div class="cd-pod-cmdr-art is-placeholder"><svg class="ui-icon" aria-hidden="true"><use href="#${isBlind ? 'ico-lock' : 'ico-crown'}"></use></svg>${badgeHtml}</div>`;
+
+                        card.innerHTML = `
+                            ${artHtml}
+                            <div class="cd-pod-cmdr-meta">
+                                <span class="cd-pod-cmdr-name">${escapeHtml(cmdrLabel)}</span>
+                                <span class="cd-pod-cmdr-player">${escapeHtml(playerLabel)}</span>
+                            </div>
+                            <div class="cd-pod-cmdr-bar ${barClass}"><i style="width:${barPct}%;"></i></div>
+                            <span class="cd-pod-cmdr-status ${statusClass}">${escapeHtml(statusText)}</span>
+                        `;
+                        grid.appendChild(card);
+                    });
+
+                    listEl.appendChild(grid);
+                } else {
+                    const fallbackCard = document.createElement('div');
+                    fallbackCard.className = 'playgroup-rejoin-card';
+                    fallbackCard.onclick = () => openPodRoom(room);
+                    fallbackCard.innerHTML = `
+                        <div class="playgroup-card-left">
+                            <span class="playgroup-card-code">${escapeHtml(room.code)}</span>
+                            <span class="playgroup-card-players"><svg class="ui-icon" aria-hidden="true"><use href="#ico-users"></use></svg> ${Number(room.playerCount) || 0}/6 Players</span>
+                        </div>
+                        <div class="playgroup-card-right">
+                            <div class="playgroup-card-host">Host: <span>${escapeHtml(room.hostName || 'Host')}</span></div>
+                            <div class="playgroup-card-status">${room.status === 'rolling' ? 'Drafting' : 'Waiting'}</div>
+                        </div>
+                    `;
+                    listEl.appendChild(fallbackCard);
+                }
+
+                // Multi-pod switcher pills if user is in more than one room
+                if (uniqueRooms.length > 1) {
+                    const switcher = document.createElement('div');
+                    switcher.className = 'cd-pod-switcher';
+                    uniqueRooms.forEach((r, idx) => {
+                        const pill = document.createElement('button');
+                        pill.type = 'button';
+                        pill.className = `cd-pod-switch-pill${idx === activeIndex ? ' active' : ''}`;
+                        pill.innerHTML = `<strong>${escapeHtml(r.code)}</strong> <span>${Number(r.playerCount) || 0}/6 · ${escapeHtml(r.hostName || 'Host')}</span>`;
+                        pill.onclick = () => {
+                            playSound('sfx-click');
+                            activeIndex = idx;
+                            renderActivePod();
+                        };
+                        switcher.appendChild(pill);
+                    });
+                    listEl.appendChild(switcher);
+                }
+            };
+
+            renderActivePod();
         } catch (err) {
             console.error(err);
             listEl.removeAttribute('aria-busy');

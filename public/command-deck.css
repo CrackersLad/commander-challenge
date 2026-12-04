@@ -510,6 +510,8 @@ code, kbd,
     min-height: 36px;
     padding: 0 14px !important;
     margin: 0 !important;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .cd-room-join-cluster #createBtn {
@@ -517,6 +519,8 @@ code, kbd,
     padding: 0 16px !important;
     margin: 0 !important;
     width: auto !important;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 /* Shared Command Deck Panel */
@@ -604,20 +608,216 @@ code, kbd,
     flex-direction: column;
 }
 
+.cd-pod-code-pill {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    color: var(--accent);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    padding: 3px 10px;
+    border-radius: 6px;
+}
+
 .cd-playgroups-body {
     flex: 1;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    display: flex;
+    flex-direction: column;
     gap: 12px;
 }
 
 .cd-playgroups-body .empty-state-box {
-    grid-column: 1 / -1;
+    width: 100%;
     background: var(--bg-elevated) !important;
     border: 1px dashed var(--border-strong) !important;
     border-radius: 9px;
     padding: 26px 20px !important;
     margin: 0 !important;
+}
+
+.cd-pod-cmdr-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    width: 100%;
+}
+
+.cd-pod-cmdr-card {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+    cursor: pointer;
+    border-radius: 9px;
+    padding: 4px;
+    margin: -4px;
+    transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.cd-pod-cmdr-card:hover {
+    background: rgba(255, 255, 255, 0.03);
+    transform: translateY(-1px);
+}
+
+.cd-pod-cmdr-art {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    border-radius: 9px;
+    overflow: hidden;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+}
+
+.cd-pod-cmdr-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+    display: block;
+}
+
+.cd-pod-cmdr-art.is-placeholder {
+    display: grid;
+    place-items: center;
+    background: radial-gradient(circle at 50% 30%, rgba(229, 184, 75, 0.12), var(--bg-elevated) 72%);
+}
+
+.cd-pod-cmdr-art.is-placeholder .ui-icon {
+    width: 24px;
+    height: 24px;
+    color: var(--text-muted);
+    opacity: 0.7;
+}
+
+.cd-pod-cmdr-badge {
+    position: absolute;
+    top: 7px;
+    left: 7px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(10, 12, 16, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--text-main);
+    font-size: 0.68rem;
+    font-weight: 600;
+    backdrop-filter: blur(4px);
+}
+
+.cd-pod-cmdr-badge.is-host {
+    color: var(--accent);
+    border-color: var(--accent-border);
+}
+
+.cd-pod-cmdr-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.cd-pod-cmdr-name {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cd-pod-cmdr-player {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cd-pod-cmdr-bar {
+    height: 4px;
+    width: 100%;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    overflow: hidden;
+}
+
+.cd-pod-cmdr-bar i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+}
+
+.cd-pod-cmdr-bar.is-ready i {
+    background: #3fb950;
+}
+
+.cd-pod-cmdr-status {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cd-pod-cmdr-status.is-ready {
+    color: #3fb950;
+}
+
+.cd-pod-cmdr-status.is-building {
+    color: var(--accent);
+}
+
+.cd-pod-switcher {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.cd-pod-switch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 120ms ease, color 120ms ease;
+}
+
+.cd-pod-switch-pill strong {
+    font-family: var(--font-mono);
+    letter-spacing: 0.08em;
+    color: var(--text-main);
+}
+
+.cd-pod-switch-pill.active,
+.cd-pod-switch-pill:hover {
+    border-color: var(--accent);
+    color: var(--text-main);
+}
+
+.cd-pod-switch-pill.active strong {
+    color: var(--accent);
+}
+
+@media (max-width: 720px) {
+    .cd-pod-cmdr-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
 .playgroup-rejoin-card {

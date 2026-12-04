@@ -124,12 +124,12 @@
             }
         };
     </script>
-    <link rel="preload" href="./forge-card-scripts.js?v=12.5" as="script">
-    <link rel="stylesheet" href="styles.css?v=12.5">
-    <link rel="stylesheet" href="collection-hub.css?v=12.5">
-    <link rel="stylesheet" href="commander-arena.css?v=12.5">
-    <link rel="stylesheet" href="theme-redesign.css?v=12.5">
-    <link rel="stylesheet" href="command-deck.css?v=12.5">
+    <link rel="preload" href="./forge-card-scripts.js?v=12.6" as="script">
+    <link rel="stylesheet" href="styles.css?v=12.6">
+    <link rel="stylesheet" href="collection-hub.css?v=12.6">
+    <link rel="stylesheet" href="commander-arena.css?v=12.6">
+    <link rel="stylesheet" href="theme-redesign.css?v=12.6">
+    <link rel="stylesheet" href="command-deck.css?v=12.6">
 </head>
 <body>
     <!-- Inline SVG Icon Sprite (Zero extra HTTP requests, inherits currentColor) -->
@@ -144,6 +144,7 @@
         <symbol id="ico-user" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
         <symbol id="ico-users" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
         <symbol id="ico-crown" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7z"/><line x1="5" y1="20" x2="19" y2="20"/></symbol>
+        <symbol id="ico-lock" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
         <symbol id="ico-heart" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></symbol>
         <symbol id="ico-flask" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v5l-4.5 9A2 2 0 0 0 7.3 20h9.4a2 2 0 0 0 1.8-3L14 8V3"/></symbol>
         <symbol id="ico-refresh" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>
@@ -758,12 +759,13 @@
                 <section id="myPlaygroupsContainer" class="cd-panel cd-pod-panel">
                     <div class="cd-panel-header">
                         <div class="cd-panel-title-wrap">
-                            <h2 class="cd-panel-title">Your Playgroup Pods</h2>
-                            <span class="cd-step-pills" aria-hidden="true">
-                                <span>Rules</span><span>Roll</span><span class="on">Lock decks</span><span>Simulate</span>
+                            <h2 id="cdPodTitle" class="cd-panel-title">Your Playgroup Pods</h2>
+                            <span id="cdPodCodePill" class="cd-pod-code-pill" style="display:none;"></span>
+                            <span id="cdPodSteps" class="cd-step-pills" aria-hidden="true">
+                                <span data-step="rules">Rules</span><span data-step="roll">Roll</span><span data-step="lock" class="on">Lock decks</span><span data-step="simulate">Simulate</span>
                             </span>
                         </div>
-                        <button type="button" class="secondary-btn cd-btn-xs" onclick="document.getElementById('createBtn')?.click()">New room</button>
+                        <button type="button" id="cdPodActionBtn" class="secondary-btn cd-btn-xs" onclick="document.getElementById('createBtn')?.click()">New room</button>
                     </div>
                     <div id="myPlaygroupsList" class="playgroups-grid cd-playgroups-body">
                         <div class="skeleton-card"><div class="skeleton-line w-40"></div><div class="skeleton-line w-65"></div></div>
@@ -3272,7 +3274,7 @@
         </div>
         <p>Commander Draft Challenge is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. Not approved or endorsed by Wizards of the Coast. Portions of materials used are property of Wizards of the Coast LLC. © Wizards of the Coast LLC.</p>
         <p class="footer-subtext">Card data, symbols, and high-resolution imagery provided by the <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall API</a> under Community Guidelines. Non-commercial community tool.</p>
-        <span id="appVersion" class="version-tag" onclick="window.openChangelogModal()" title="View Changelog">v12.5</span>
+        <span id="appVersion" class="version-tag" onclick="window.openChangelogModal()" title="View Changelog">v12.6</span>
     </footer>
 
     <!-- Feedback & Bug Report Modal -->
@@ -3539,13 +3541,13 @@
     </nav>
 
     <!-- Official MTG Lands Knowledge Base -->
-    <script src="./mtg-lands.js?v=12.5"></script>
-    <script src="./forge-card-scripts.js?v=12.5"></script>
-    <script src="./forge-adapter.js?v=12.5"></script>
-    <script src="./commander-engine.js?v=12.5"></script>
-    <script src="./commander-arena.js?v=12.5"></script>
-    <script src="./collection-hub.js?v=12.5"></script>
-    <script type="module" src="./security-utils.js?v=12.5"></script>
-    <script type="module" src="./script.js?v=12.5"></script>
+    <script src="./mtg-lands.js?v=12.6"></script>
+    <script src="./forge-card-scripts.js?v=12.6"></script>
+    <script src="./forge-adapter.js?v=12.6"></script>
+    <script src="./commander-engine.js?v=12.6"></script>
+    <script src="./commander-arena.js?v=12.6"></script>
+    <script src="./collection-hub.js?v=12.6"></script>
+    <script type="module" src="./security-utils.js?v=12.6"></script>
+    <script type="module" src="./script.js?v=12.6"></script>
 </body>
 </html>

@@ -1825,16 +1825,49 @@ exports.getMyRooms = onCall({ cors: getAllowedOrigins() }, async (request) => {
         }
 
         const hostPlayer = playerList.find(p => p && (p.uid === effectiveHostUid || p.isHost));
+        const isBlindHidden = Boolean(item.settings.blindDraft && !item.settings.revealed);
+        const playersPreview = Object.entries(item.players || {})
+            .filter(([, p]) => isPlainObject(p))
+            .map(([pId, p]) => {
+                const isMe = pId === uid || p.uid === uid;
+                const hidePick = isBlindHidden && !isMe;
+                const rawPrice = typeof p.deckPrice === "number"
+                    ? p.deckPrice
+                    : (typeof p.lockedDeckPrice === "number" ? p.lockedDeckPrice : null);
+                return {
+                    id: pId,
+                    name: typeof p.name === "string" && p.name.trim() ? p.name.trim() : "Player",
+                    isHost: p.uid === effectiveHostUid || pId === effectiveHostUid || (effectiveHostUid ? false : p.isHost === true),
+                    isMe,
+                    selected: hidePick ? null : (typeof p.selected === "string" && p.selected.trim() ? p.selected.trim() : null),
+                    image: hidePick ? null : (typeof p.image === "string" && p.image.trim() ? p.image.trim() : null),
+                    hasPicked: Boolean(typeof p.selected === "string" && p.selected.trim()),
+                    blindHidden: hidePick,
+                    hasDeck: Boolean(typeof p.deck === "string" && p.deck.trim()),
+                    deckPrice: rawPrice,
+                    deckSize: typeof p.deckSize === "number" ? p.deckSize : null,
+                    isLegal: typeof p.isLegal === "boolean" ? p.isLegal : null
+                };
+            })
+            .sort((a, b) => (b.isMe ? 1 : 0) - (a.isMe ? 1 : 0) || (b.isHost ? 1 : 0) - (a.isHost ? 1 : 0));
+
         rooms.push({
             code: item.code,
             createdAt: item.settings.createdAt || 0,
             status: item.settings.status || "waiting",
             draftFormat: item.settings.draftFormat || "independent",
             draftMode: item.settings.draftMode || "commander_draft",
+            currency: item.settings.currency || "eur",
+            deckBudget: typeof item.settings.deckBudget === "number"
+                ? item.settings.deckBudget
+                : (typeof item.settings.budget === "number" ? item.settings.budget : null),
+            blindDraft: Boolean(item.settings.blindDraft),
+            revealed: Boolean(item.settings.revealed),
             playerCount: playerList.length,
             hostName: hostPlayer?.name || "Host",
             isHost: effectiveHostUid === uid,
-            myPlayerId: myEntry ? myEntry[0] : uid
+            myPlayerId: myEntry ? myEntry[0] : uid,
+            players: playersPreview
         });
     }
 
