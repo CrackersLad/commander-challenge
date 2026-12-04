@@ -1849,5 +1849,76 @@ describe("Milestone 2 Cloud Functions Security Hardening", () => {
             assert.equal(harness.db.root.webhooks.OLD_EMPTY, undefined);
             assert.equal(harness.db.root.room_secret_picks?.OLD_EMPTY, undefined);
         });
+
+        it("recovers and backfills legacy pre-v12.3 rooms (missing hostUid, memberUids, joinedRooms) without weakening host auth", async () => {
+            harness.resetAll({
+                rooms: {
+                    LEGACY1: {
+                        settings: { status: "rolling", createdAt: 1700000000000, draftFormat: "independent" },
+                        players: {
+                            p_legacy_host_1: { uid: "legacy_host_uid", name: "Ollie", isHost: true, joinedAt: 1000 },
+                            p_legacy_friend_2: { uid: "legacy_friend_uid", name: "Sam", isHost: false, joinedAt: 2000 }
+                        }
+                    },
+                    OTHER99: {
+                        settings: { status: "waiting", createdAt: 1700000005000 },
+                        players: {
+                            p_stranger: { uid: "stranger_uid", name: "Stranger", isHost: true, joinedAt: 1000 }
+                        }
+                    }
+                }
+            });
+
+            const getMyRooms = harness.fft.wrap(funcs.getMyRooms);
+            const joinRoom = harness.fft.wrap(funcs.joinRoom);
+            const resetLobby = harness.fft.wrap(funcs.hostResetLobby);
+
+            // 1. Host discovers their legacy room via getMyRooms (even with empty users/*/joinedRooms)
+            const hostRooms = await getMyRooms({ data: {}, auth: makeAuthCtx("legacy_host_uid") });
+            assert.equal(hostRooms.rooms.length, 1);
+            assert.equal(hostRooms.rooms[0].code, "LEGACY1");
+            assert.equal(hostRooms.rooms[0].isHost, true);
+            assert.equal(hostRooms.rooms[0].myPlayerId, "p_legacy_host_1");
+
+            // 2. Backfill populated hostUid, memberUids, and users/*/joinedRooms for host + friends (not strangers)
+            assert.equal(harness.db.root.rooms.LEGACY1.hostUid, "legacy_host_uid");
+            assert.equal(harness.db.root.rooms.LEGACY1.memberUids.legacy_host_uid, true);
+            assert.equal(harness.db.root.rooms.LEGACY1.memberUids.legacy_friend_uid, true);
+            assert.equal(harness.db.root.users.legacy_host_uid.joinedRooms.LEGACY1, true);
+            assert.equal(harness.db.root.users.legacy_friend_uid.joinedRooms.LEGACY1, true);
+            assert.equal(harness.db.root.rooms.OTHER99.hostUid, undefined);
+
+            // 3. Friend discovers LEGACY1 with isHost: false and is blocked from host-only actions
+            const friendRooms = await getMyRooms({ data: {}, auth: makeAuthCtx("legacy_friend_uid") });
+            assert.equal(friendRooms.rooms.length, 1);
+            assert.equal(friendRooms.rooms[0].code, "LEGACY1");
+            assert.equal(friendRooms.rooms[0].isHost, false);
+            assert.equal(friendRooms.rooms[0].myPlayerId, "p_legacy_friend_2");
+
+            await assert.rejects(
+                () => resetLobby({ data: { roomId: "LEGACY1" }, auth: makeAuthCtx("legacy_friend_uid") }),
+                (err) => err.code === "permission-denied"
+            );
+
+            // 4. Re-joining an unmigrated legacy room via joinRoom preserves hostUid and isHost
+            harness.resetAll({
+                rooms: {
+                    LEGACY2: {
+                        settings: { status: "waiting", createdAt: 1700000000000 },
+                        players: {
+                            p_old_host: { uid: "host_uid_2", name: "Host2", isHost: true, joinedAt: 1000 }
+                        }
+                    }
+                }
+            });
+            const rejoined = await joinRoom({
+                data: { roomId: "LEGACY2", player: { name: "Host2" } },
+                auth: makeAuthCtx("host_uid_2")
+            });
+            assert.equal(rejoined.isHost, true);
+            assert.equal(rejoined.playerId, "p_old_host");
+            assert.equal(harness.db.root.rooms.LEGACY2.hostUid, "host_uid_2");
+            assert.equal(harness.db.root.rooms.LEGACY2.memberUids.host_uid_2, true);
+        });
     });
 });

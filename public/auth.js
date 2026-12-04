@@ -1,9 +1,9 @@
-import { app, db, auth, functions, googleProvider, discordProvider } from './firebase-setup.js?v=12.4';
+import { app, db, auth, functions, googleProvider, discordProvider } from './firebase-setup.js?v=12.5';
 import { ref, get, update, onValue } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 import { signInWithPopup, signOut, onAuthStateChanged, signInAnonymously, linkWithPopup, signInWithCredential, GoogleAuthProvider, OAuthProvider, linkWithCredential, signInWithRedirect, linkWithRedirect, getRedirectResult } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
 import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-messaging.js";
-import { safeHttpUrl, clearAuthSessionStorage } from './security-utils.js?v=12.4';
+import { safeHttpUrl, clearAuthSessionStorage } from './security-utils.js?v=12.5';
 
 export function initAuthModule(utils, state) {
     const { playSound, showToast } = utils;
@@ -190,14 +190,11 @@ export function initAuthModule(utils, state) {
                 localStorage.setItem('playerId', preferredPid);
                 state.currentPlayerId = preferredPid;
                 localStorage.setItem('joinedRooms', JSON.stringify(joined));
-                if (document.getElementById('view-landing')?.classList.contains('active')) {
-                    window.loadMyPlaygroups?.();
-                }
             } else if (foundNew) {
                 localStorage.setItem('joinedRooms', JSON.stringify(joined));
-                if (document.getElementById('view-landing')?.classList.contains('active')) {
-                    window.loadMyPlaygroups?.();
-                }
+            }
+            if (document.getElementById('view-landing')?.classList.contains('active')) {
+                window.loadMyPlaygroups?.();
             }
         } catch (e) { console.warn("Failed to recover cross-device rooms:", e); }
 

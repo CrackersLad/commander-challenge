@@ -1232,6 +1232,70 @@ exports.hostStartInteractiveDraft = onCall({ cors: getAllowedOrigins() }, async 
     return { success: true };
 });
 
+function resolveLegacyRoomHostUid(players) {
+    if (!isPlainObject(players)) return null;
+    const entries = Object.entries(players).filter(([, p]) => isPlainObject(p));
+    if (entries.length === 0) return null;
+
+    const hostEntry = entries.find(([k, p]) => {
+        const candidateUid = typeof p.uid === "string" && p.uid ? p.uid : k;
+        return p.isHost === true && SAFE_ID_RE.test(candidateUid) && !RESERVED_PROTO_KEYS.has(candidateUid);
+    });
+    if (hostEntry) {
+        return (typeof hostEntry[1].uid === "string" && hostEntry[1].uid) ? hostEntry[1].uid : hostEntry[0];
+    }
+
+    const sorted = entries
+        .map(([k, p]) => ({
+            uid: (typeof p.uid === "string" && p.uid) ? p.uid : k,
+            joinedAt: Number(p.joinedAt) || 0
+        }))
+        .filter((e) => SAFE_ID_RE.test(e.uid) && !RESERVED_PROTO_KEYS.has(e.uid))
+        .sort((a, b) => a.joinedAt - b.joinedAt);
+    return sorted[0]?.uid || null;
+}
+
+function buildLegacyRoomBackfillUpdates(code, room) {
+    const updates = {};
+    if (!ROOM_ID_RE.test(code) || !isPlainObject(room)) return { updates, resolvedHostUid: null };
+
+    const players = isPlainObject(room.players) ? room.players : {};
+    const existingHostUid = (typeof room.hostUid === "string" && SAFE_ID_RE.test(room.hostUid) && !RESERVED_PROTO_KEYS.has(room.hostUid))
+        ? room.hostUid
+        : null;
+    const resolvedHostUid = existingHostUid || resolveLegacyRoomHostUid(players);
+    const existingMembers = isPlainObject(room.memberUids) ? room.memberUids : {};
+
+    if (!existingHostUid && resolvedHostUid) {
+        updates[`rooms/${code}/hostUid`] = resolvedHostUid;
+        if (existingMembers[resolvedHostUid] !== true) {
+            updates[`rooms/${code}/memberUids/${resolvedHostUid}`] = true;
+        }
+        updates[`users/${resolvedHostUid}/joinedRooms/${code}`] = true;
+
+        const hostPlayerEntry = Object.entries(players).find(([k, p]) => isPlainObject(p) && (p.uid === resolvedHostUid || k === resolvedHostUid));
+        if (hostPlayerEntry && hostPlayerEntry[1].isHost !== true) {
+            updates[`rooms/${code}/players/${hostPlayerEntry[0]}/isHost`] = true;
+        }
+    }
+
+    for (const [pKey, p] of Object.entries(players)) {
+        if (!isPlainObject(p)) continue;
+        const pUid = (typeof p.uid === "string" && SAFE_ID_RE.test(p.uid) && !RESERVED_PROTO_KEYS.has(p.uid))
+            ? p.uid
+            : (SAFE_ID_RE.test(pKey) && !RESERVED_PROTO_KEYS.has(pKey) ? pKey : null);
+        if (!pUid) continue;
+        if (existingMembers[pUid] !== true) {
+            updates[`rooms/${code}/memberUids/${pUid}`] = true;
+        }
+        if (!existingHostUid) {
+            updates[`users/${pUid}/joinedRooms/${code}`] = true;
+        }
+    }
+
+    return { updates, resolvedHostUid };
+}
+
 async function verifyIsHost(roomId, auth) {
     if (!auth || !auth.uid) throw new HttpsError("unauthenticated", "Not authenticated.");
     assertValidRoomId(roomId);
@@ -1240,10 +1304,24 @@ async function verifyIsHost(roomId, auth) {
         db.ref(`rooms/${roomId}/hostUid`).once("value"),
         db.ref(`rooms/${roomId}/players`).once("value")
     ]);
-    if (!hostUidSnap.exists() || hostUidSnap.val() !== auth.uid) {
+    const players = playersSnap.val() || {};
+    if (hostUidSnap.exists()) {
+        if (hostUidSnap.val() !== auth.uid) {
+            throw new HttpsError("permission-denied", "Only the Host can perform this action.");
+        }
+        return players;
+    }
+
+    // Legacy pre-v12.3 room without hostUid: resolve once from players and backfill
+    const legacyHostUid = resolveLegacyRoomHostUid(players);
+    if (!legacyHostUid || legacyHostUid !== auth.uid) {
         throw new HttpsError("permission-denied", "Only the Host can perform this action.");
     }
-    return playersSnap.val() || {};
+    const { updates } = buildLegacyRoomBackfillUpdates(roomId, { players });
+    if (Object.keys(updates).length > 0) {
+        await db.ref().update(updates);
+    }
+    return players;
 }
 
 exports.hostKickPlayer = onCall({ cors: getAllowedOrigins() }, async (request) => {
@@ -1561,13 +1639,30 @@ exports.joinRoom = onCall({ cors: getAllowedOrigins() }, async (request) => {
             ? [uid, players[uid]]
             : Object.entries(players).find(([, p]) => p && p.uid === uid);
 
+        if (!room.memberUids || typeof room.memberUids !== "object") {
+            room.memberUids = {};
+        }
+
+        // Preserve host ownership and memberUids for legacy pre-v12.3 rooms without hostUid
+        if (!room.hostUid) {
+            const legacyHostUid = resolveLegacyRoomHostUid(players);
+            if (legacyHostUid) {
+                room.hostUid = legacyHostUid;
+                room.memberUids[legacyHostUid] = true;
+            }
+            for (const [pKey, p] of Object.entries(players)) {
+                if (!p || typeof p !== "object") continue;
+                const pUid = (typeof p.uid === "string" && SAFE_ID_RE.test(p.uid) && !RESERVED_PROTO_KEYS.has(p.uid))
+                    ? p.uid
+                    : (SAFE_ID_RE.test(pKey) && !RESERVED_PROTO_KEYS.has(pKey) ? pKey : null);
+                if (pUid) room.memberUids[pUid] = true;
+            }
+        }
+
         const isHost = room.hostUid === uid;
         resultIsHost = isHost;
         resultStatus = room.settings.status || "waiting";
 
-        if (!room.memberUids || typeof room.memberUids !== "object") {
-            room.memberUids = {};
-        }
         room.memberUids[uid] = true;
 
         if (existingEntry) {
@@ -1635,11 +1730,57 @@ exports.getMyRooms = onCall({ cors: getAllowedOrigins() }, async (request) => {
     assertValidSafeId(uid, "uid");
 
     const db = admin.database();
-    const joinedSnap = await db.ref(`users/${uid}/joinedRooms`).once("value");
+    const [joinedSnap, migratedSnap] = await Promise.all([
+        db.ref(`users/${uid}/joinedRooms`).once("value"),
+        db.ref(`users/${uid}/joinedRoomsMigratedAt`).once("value")
+    ]);
     const joinedMap = joinedSnap.val() || {};
-    const codes = Object.keys(joinedMap).filter(code => ROOM_ID_RE.test(code)).slice(0, 50);
+    const codeSet = new Set(Object.keys(joinedMap).filter(code => ROOM_ID_RE.test(code)).slice(0, 50));
+
+    const migrationUpdates = {};
+    const scannedRoomsByCode = new Map();
+
+    // One-time legacy room discovery & backfill for pre-v12.3 rooms (missing hostUid / memberUids / joinedRooms)
+    if (!migratedSnap.exists() || codeSet.size === 0) {
+        const allRoomsSnap = await db.ref("rooms").once("value");
+        const allRooms = allRoomsSnap.val() || {};
+        for (const [code, room] of Object.entries(allRooms)) {
+            if (!ROOM_ID_RE.test(code) || !isPlainObject(room) || !room.settings) continue;
+            const players = isPlainObject(room.players) ? room.players : {};
+            const myEntry = Object.entries(players).find(([k, p]) => k === uid || p?.uid === uid);
+            const isMember = room.hostUid === uid || room.memberUids?.[uid] === true || Boolean(myEntry);
+            if (!isMember) continue;
+
+            if (codeSet.size < 50) {
+                codeSet.add(code);
+                scannedRoomsByCode.set(code, room);
+            }
+
+            const { updates } = buildLegacyRoomBackfillUpdates(code, room);
+            Object.assign(migrationUpdates, updates);
+            if (joinedMap[code] !== true) {
+                migrationUpdates[`users/${uid}/joinedRooms/${code}`] = true;
+            }
+        }
+        if (!migratedSnap.exists()) {
+            migrationUpdates[`users/${uid}/joinedRoomsMigratedAt`] = Date.now();
+        }
+    }
+
+    const codes = Array.from(codeSet).slice(0, 50);
 
     const roomSnaps = await Promise.all(codes.map(async code => {
+        if (scannedRoomsByCode.has(code)) {
+            const room = scannedRoomsByCode.get(code);
+            return {
+                code,
+                hostUid: room.hostUid || null,
+                isMemberFlag: room.memberUids?.[uid] === true,
+                memberUids: room.memberUids || {},
+                settings: room.settings,
+                players: room.players || {}
+            };
+        }
         const [hostSnap, memberSnap, settingsSnap, playersSnap] = await Promise.all([
             db.ref(`rooms/${code}/hostUid`).once("value"),
             db.ref(`rooms/${code}/memberUids/${uid}`).once("value"),
@@ -1650,6 +1791,7 @@ exports.getMyRooms = onCall({ cors: getAllowedOrigins() }, async (request) => {
             code,
             hostUid: hostSnap.val(),
             isMemberFlag: memberSnap.val() === true,
+            memberUids: memberSnap.val() === true ? { [uid]: true } : {},
             settings: settingsSnap.val(),
             players: playersSnap.val() || {}
         };
@@ -1668,7 +1810,21 @@ exports.getMyRooms = onCall({ cors: getAllowedOrigins() }, async (request) => {
             continue;
         }
 
-        const hostPlayer = playerList.find(p => p && (p.uid === item.hostUid || p.isHost));
+        // Backfill any legacy room found via joinedRooms that still lacks hostUid or memberUids[uid]
+        let effectiveHostUid = item.hostUid;
+        if (!effectiveHostUid || !item.isMemberFlag) {
+            const { updates, resolvedHostUid } = buildLegacyRoomBackfillUpdates(item.code, {
+                hostUid: item.hostUid,
+                memberUids: item.memberUids,
+                players: item.players
+            });
+            Object.assign(migrationUpdates, updates);
+            if (!effectiveHostUid && resolvedHostUid) {
+                effectiveHostUid = resolvedHostUid;
+            }
+        }
+
+        const hostPlayer = playerList.find(p => p && (p.uid === effectiveHostUid || p.isHost));
         rooms.push({
             code: item.code,
             createdAt: item.settings.createdAt || 0,
@@ -1677,9 +1833,13 @@ exports.getMyRooms = onCall({ cors: getAllowedOrigins() }, async (request) => {
             draftMode: item.settings.draftMode || "commander_draft",
             playerCount: playerList.length,
             hostName: hostPlayer?.name || "Host",
-            isHost: item.hostUid === uid,
+            isHost: effectiveHostUid === uid,
             myPlayerId: myEntry ? myEntry[0] : uid
         });
+    }
+
+    if (Object.keys(migrationUpdates).length > 0) {
+        await db.ref().update(migrationUpdates);
     }
 
     if (Object.keys(staleUpdates).length > 0) {
