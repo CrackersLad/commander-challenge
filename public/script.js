@@ -1,23 +1,23 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.8';
-import { fetchDeckPriceLocal } from './deck-parser.js?v=12.8';
-import { getArchives } from './data-service.js?v=12.8';
-import { initDeckActionsModule } from './deck-actions.js?v=12.8';
-import { initRoomActionsModule } from './room-actions.js?v=12.8';
-import { initPlayerViewModule } from './player-view.js?v=12.8';
-import { initAdminModule } from './admin.js?v=12.8';
-import { initCalendarModule } from './calendar.js?v=12.8';
-import { initAuthModule } from './auth.js?v=12.8';
-import { initHubModule } from './hub.js?v=12.8';
-import { initProfileModule } from './profile.js?v=12.8';
-import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.8';
-import { initWarRoom, openWarRoom } from './war-room.js?v=12.8';
-import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.8';
-import { initBoosterDraftModule } from './booster-draft.js?v=12.8';
-import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.8';
+import { db, auth, functions } from './firebase-setup.js?v=12.9';
+import { fetchDeckPriceLocal } from './deck-parser.js?v=12.9';
+import { getArchives } from './data-service.js?v=12.9';
+import { initDeckActionsModule } from './deck-actions.js?v=12.9';
+import { initRoomActionsModule } from './room-actions.js?v=12.9';
+import { initPlayerViewModule } from './player-view.js?v=12.9';
+import { initAdminModule } from './admin.js?v=12.9';
+import { initCalendarModule } from './calendar.js?v=12.9';
+import { initAuthModule } from './auth.js?v=12.9';
+import { initHubModule } from './hub.js?v=12.9';
+import { initProfileModule } from './profile.js?v=12.9';
+import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.9';
+import { initWarRoom, openWarRoom } from './war-room.js?v=12.9';
+import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.9';
+import { initBoosterDraftModule } from './booster-draft.js?v=12.9';
+import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.9';
 import { ref, set, get, onValue, update, remove, increment, runTransaction, onDisconnect } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 import { signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
-import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.8';
+import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.9';
 
 window.openCardInspector = openCardInspector;
 
@@ -584,7 +584,7 @@ window.switchView = switchView;
             }
         } catch (_) {}
     }
-    window.updateCommandDeckVaultKpi = updateVaultKpi;
+    window.updateCommandDeckVaultKpi = refreshVaultKpi;
 
     function syncSidebarIdentity() {
         const name = getDisplayPlayerName();
@@ -2689,8 +2689,8 @@ window.isExplicitSignOut = false;
 initAdminModule(utils);
 initHubModule(utils, state, { initDashboard, initLobby });
 initCalendarModule(utils, state);
-import('./deck-builder-view.js?v=12.8').then(module => module.initDeckBuilderModule(utils, state));
-import('./command-center-extras.js?v=12.8').then(module => module.initCommandCenterExtras(utils, state));
+import('./deck-builder-view.js?v=12.9').then(module => module.initDeckBuilderModule(utils, state));
+import('./command-center-extras.js?v=12.9').then(module => module.initCommandCenterExtras(utils, state));
 initAuthModule(utils, state);
 initProfileModule(utils, state);
 initDeckActionsModule(utils, state);
