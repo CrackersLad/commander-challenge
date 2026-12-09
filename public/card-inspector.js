@@ -1,7 +1,7 @@
 // 3D Holographic Card Inspector Module
 // Includes Official WotC Rulings, Format Legalities, Game Changers Badge, Printings Price Switcher & 1-Click Cross-Tool Actions
 
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.11';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.12';
 
 let activeInspectCard = null;
 let isFlipped = false;

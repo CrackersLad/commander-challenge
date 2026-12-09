@@ -1,8 +1,8 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.11';
+import { db, auth, functions } from './firebase-setup.js?v=12.12';
 import { ref, get, remove } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
-import { fetchDeckFromAPI } from './deck-parser.js?v=12.11';
-import { escapeHtml, getAuthHeaders, getGeminiApiKey, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.11';
+import { fetchDeckFromAPI } from './deck-parser.js?v=12.12';
+import { escapeHtml, getAuthHeaders, getGeminiApiKey, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.12';
 
 export function initRoomActionsModule(utils, state) {
     const { playSound, showToast, showConfirm, sanitizeHTML, switchView, getRoomCreationTime, clearSession } = utils;

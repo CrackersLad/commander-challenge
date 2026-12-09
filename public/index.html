@@ -124,12 +124,12 @@
             }
         };
     </script>
-    <link rel="preload" href="./forge-card-scripts.js?v=12.11" as="script">
-    <link rel="stylesheet" href="styles.css?v=12.11">
-    <link rel="stylesheet" href="collection-hub.css?v=12.11">
-    <link rel="stylesheet" href="commander-arena.css?v=12.11">
-    <link rel="stylesheet" href="theme-redesign.css?v=12.11">
-    <link rel="stylesheet" href="command-deck.css?v=12.11">
+    <link rel="preload" href="./forge-card-scripts.js?v=12.12" as="script">
+    <link rel="stylesheet" href="styles.css?v=12.12">
+    <link rel="stylesheet" href="collection-hub.css?v=12.12">
+    <link rel="stylesheet" href="commander-arena.css?v=12.12">
+    <link rel="stylesheet" href="theme-redesign.css?v=12.12">
+    <link rel="stylesheet" href="command-deck.css?v=12.12">
 </head>
 <body>
     <!-- Inline SVG Icon Sprite (Zero extra HTTP requests, inherits currentColor) -->
@@ -182,38 +182,32 @@
             </button>
 
             <div class="cd-nav-group-label">Play</div>
-            <button type="button" class="cd-nav-item" data-cd-nav="view-lobby,view-dashboard,view-player" onclick="window.cdOpenActiveOrHostRoom()">
+            <button type="button" class="cd-nav-item" data-cd-nav="view-play-hub,view-booster-draft" onclick="window.openPlayHub()">
                 <span class="cd-nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-swords"></use></svg></span>
-                <span>Challenge rooms</span>
+                <span>Start a Lobby</span>
+            </button>
+            <button type="button" class="cd-nav-item" data-cd-nav="view-lobby,view-dashboard,view-player" onclick="window.cdOpenActiveOrHostRoom()">
+                <span class="cd-nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-users"></use></svg></span>
+                <span>Active Pods</span>
                 <span class="cd-nav-badge" id="cdSidebarRoomBadge" style="display: none;">1</span>
             </button>
             <button type="button" class="cd-nav-item" onclick="window.openLobbySimulationModal ? window.openLobbySimulationModal() : window.cdOpenActiveOrHostRoom()">
                 <span class="cd-nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-zap"></use></svg></span>
                 <span>Simulator</span>
             </button>
-
-            <div class="cd-nav-group-label">Limited</div>
-            <button type="button" class="cd-nav-item" data-cd-nav="view-booster-draft" onclick="window.openBoosterDraftHub()">
-                <span class="cd-nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-cards"></use></svg></span>
-                <span>Booster draft</span>
-            </button>
             <button type="button" class="cd-nav-item" data-cd-nav="view-booster-simulator" onclick="window.openBoosterSimulator()">
                 <span class="cd-nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-package"></use></svg></span>
-                <span>Pack cracker</span>
+                <span>Pack Cracker</span>
             </button>
 
-            <div class="cd-nav-group-label">Cards</div>
-            <button type="button" class="cd-nav-item" data-cd-nav="col-deck" onclick="window.openCollectionTab('deck')">
+            <div class="cd-nav-group-label">Decks &amp; Vault</div>
+            <button type="button" class="cd-nav-item" data-cd-nav="view-deck-hub,col-deck,col-build" onclick="window.openDeckHub()">
                 <span class="cd-nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-layers"></use></svg></span>
-                <span>Collection</span>
-            </button>
-            <button type="button" class="cd-nav-item" data-cd-nav="col-build" onclick="window.openCollectionTab('build')">
-                <span class="cd-nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-sliders"></use></svg></span>
-                <span>What can I build?</span>
+                <span>Decks &amp; Collection</span>
             </button>
             <button type="button" class="cd-nav-item" data-cd-nav="view-deck-builder" onclick="window.openDeckBuilder()">
                 <span class="cd-nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-hammer"></use></svg></span>
-                <span>Deck builder</span>
+                <span>Deck Builder</span>
             </button>
             <button type="button" class="cd-nav-item" data-cd-nav="view-hall-of-fame" onclick="window.openHallOfFame()">
                 <span class="cd-nav-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-trophy"></use></svg></span>
@@ -1064,7 +1058,7 @@
                                         <svg class="ui-icon" aria-hidden="true"><use href="#ico-package"></use></svg>
                                     </div>
                                     <h3 class="action-card-title">Random Precon</h3>
-                                    <p class="action-card-desc">Pick an official Wizards preconstructed Commander deck ready to play in the Arena.</p>
+                                    <p class="action-card-desc">Pick an official Wizards preconstructed Commander deck ready to brew, compare, or simulate.</p>
                                     <button type="button" class="select-btn action-cta-btn" id="quickRollPreconBtn" onclick="window.quickRollPrecon(); event.stopPropagation();">Roll Precon</button>
                                 </div>
                             </div>
@@ -1090,6 +1084,151 @@
                     </button>
                 </div>
             </footer>
+        </div>
+    </main>
+
+    <!-- ==================== VIEW 1B: START A LOBBY (PLAY HUB) ==================== -->
+    <main id="view-play-hub" class="view-section">
+        <div class="cd-hub-shell">
+            <div class="cd-hub-hero-head">
+                <div>
+                    <h2>Start a Lobby</h2>
+                    <p>Pick your game night format below—launch a custom Commander Challenge pod or draft any MTG set in history with your friends.</p>
+                </div>
+                <button type="button" class="secondary-btn cd-btn-xs" onclick="window.goToMainMenu()">← Back to Dashboard</button>
+            </div>
+
+            <div class="cd-hub-duo-grid">
+                <article class="cd-hub-choice-card" onclick="window.cdStartChallengeRoom()">
+                    <div class="cd-hub-choice-media">
+                        <img src="https://api.scryfall.com/cards/named?exact=Fierce+Guardianship&format=image&version=art_crop" alt="" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'">
+                        <span class="cd-hub-choice-badge">4–6 Player Pod · Deckbuilding</span>
+                    </div>
+                    <div class="cd-hub-choice-body">
+                        <h3><svg class="ui-icon" aria-hidden="true"><use href="#ico-swords"></use></svg> Start a Commander Challenge</h3>
+                        <p>Spin for randomized commanders using custom EDHREC rank, color, and budget filters—or let everyone choose their own legend. Lock in house rules (deck budget, WotC bracket, banlists), set your game night time &amp; trophy, and crown the winner!</p>
+                        <div class="cd-hub-feature-pills">
+                            <span>Random or Pick Commanders</span>
+                            <span>Budget &amp; Bracket Rules</span>
+                            <span>Meetup, Trophy &amp; Winner</span>
+                        </div>
+                        <button type="button" class="select-btn cd-hub-choice-cta" onclick="window.cdStartChallengeRoom(); event.stopPropagation();">Start a Commander Challenge →</button>
+                    </div>
+                </article>
+
+                <article class="cd-hub-choice-card" onclick="window.openBoosterDraftHub()">
+                    <div class="cd-hub-choice-media">
+                        <img src="https://api.scryfall.com/cards/named?exact=Lotus+Field&format=image&version=art_crop" alt="" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'">
+                        <span class="cd-hub-choice-badge">Set Draft · Sealed &amp; Tabletop</span>
+                    </div>
+                    <div class="cd-hub-choice-body">
+                        <h3><svg class="ui-icon" aria-hidden="true"><use href="#ico-cards"></use></svg> Start a Draft</h3>
+                        <p>Pick any set from across MTG history, choose your draft format (Booster, Grid, Winston, Rochester, or Sealed), and craft your deck live with your pod. Export to your favorite deck site or copy straight into Tabletop Simulator and shuffle up!</p>
+                        <div class="cd-hub-feature-pills">
+                            <span>Every MTG Set in History</span>
+                            <span>Draft &amp; Sealed Formats</span>
+                            <span>Deck Site &amp; TTS Export</span>
+                        </div>
+                        <button type="button" class="select-btn cd-hub-choice-cta" onclick="window.openBoosterDraftHub(); event.stopPropagation();">Start a Draft →</button>
+                    </div>
+                </article>
+            </div>
+
+            <div class="cd-hub-join-bar">
+                <div class="cd-hub-join-text">
+                    <strong>Already have a room code?</strong>
+                    <small>Enter your friend's 4-letter Commander Challenge pod code to jump straight in.</small>
+                </div>
+                <div class="join-input-box cd-join-inline">
+                    <input type="text" id="playHubRoomCodeInput" placeholder="CODE" maxlength="4" class="room-code-input" aria-label="4-Letter Room Code" onkeydown="if(event.key==='Enter') window.cdJoinFromPlayHub()">
+                    <button type="button" class="secondary-btn join-submit-btn" onclick="window.cdJoinFromPlayHub()">Join Pod</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- ==================== VIEW 1C: DECKS & COLLECTION HUB ==================== -->
+    <main id="view-deck-hub" class="view-section">
+        <div class="cd-hub-shell">
+            <div class="cd-hub-hero-head">
+                <div>
+                    <h2>Decks &amp; Collection</h2>
+                    <p>Choose a tool below to sync your physical binder, check what decks you can build from cards you already own, or brew something new.</p>
+                </div>
+                <button type="button" class="secondary-btn cd-btn-xs" onclick="window.goToMainMenu()">← Back to Dashboard</button>
+            </div>
+
+            <div class="cd-hub-tools-grid">
+                <article class="cd-hub-tool-card is-featured" onclick="window.openCollectionTab('deck')">
+                    <div class="cd-hub-tool-top">
+                        <span class="cd-hub-tool-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-refresh"></use></svg></span>
+                        <span class="cd-hub-tool-tag">Most Popular</span>
+                    </div>
+                    <h3>Deck Comparator</h3>
+                    <p>Compare Archidekt, Moxfield, or pasted decklists against your saved collection to see completion %, exact missing singles, and cards shared across multiple decks.</p>
+                    <span class="cd-hub-tool-link">Open Deck Comparator →</span>
+                </article>
+
+                <article class="cd-hub-tool-card" onclick="window.openCollectionTab('build')">
+                    <div class="cd-hub-tool-top">
+                        <span class="cd-hub-tool-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-sliders"></use></svg></span>
+                        <span class="cd-hub-tool-tag">Discovery</span>
+                    </div>
+                    <h3>What Can I Build?</h3>
+                    <p>Match your saved collection against popular EDH commanders and archetypes to spot decks you already own 70%+ of before buying a single card.</p>
+                    <span class="cd-hub-tool-link">Find Buildable Decks →</span>
+                </article>
+
+                <article class="cd-hub-tool-card" onclick="window.openDeckBuilder()">
+                    <div class="cd-hub-tool-top">
+                        <span class="cd-hub-tool-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-hammer"></use></svg></span>
+                        <span class="cd-hub-tool-tag">Brewing</span>
+                    </div>
+                    <h3>Deck Builder &amp; Armory</h3>
+                    <p>Craft and save 100-card Commander decks with automatic role tagging (Ramp, Draw, Removal, Wipes), WotC Bracket 1–5 grading, and draw-odds math.</p>
+                    <span class="cd-hub-tool-link">Open Deck Builder →</span>
+                </article>
+
+                <article class="cd-hub-tool-card" onclick="window.openCollectionTab('collection')">
+                    <div class="cd-hub-tool-top">
+                        <span class="cd-hub-tool-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-trending"></use></svg></span>
+                        <span class="cd-hub-tool-tag">Analytics</span>
+                    </div>
+                    <h3>Collection Vault &amp; Insights</h3>
+                    <p>Scan your Archidekt collection or upload a CSV once—saved permanently to your account. Inspect crown jewels, value breakdown, and color distribution.</p>
+                    <span class="cd-hub-tool-link">Open Collection Vault →</span>
+                </article>
+
+                <article class="cd-hub-tool-card" onclick="window.openCollectionTab('set')">
+                    <div class="cd-hub-tool-top">
+                        <span class="cd-hub-tool-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-bar-chart"></use></svg></span>
+                        <span class="cd-hub-tool-tag">Collectors</span>
+                    </div>
+                    <h3>Set Completion</h3>
+                    <p>Pick any MTG set to track how many cards you own by rarity and printing, and list the exact missing cards needed to finish the set.</p>
+                    <span class="cd-hub-tool-link">Check Set Progress →</span>
+                </article>
+
+                <article class="cd-hub-tool-card" onclick="window.openCollectionTab('trade')">
+                    <div class="cd-hub-tool-top">
+                        <span class="cd-hub-tool-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-handshake"></use></svg></span>
+                        <span class="cd-hub-tool-tag">Playgroup</span>
+                    </div>
+                    <h3>Trade Binder</h3>
+                    <p>Keep track of your Haves &amp; Wants list and generate a shareable short link to drop straight into your playgroup chat.</p>
+                    <span class="cd-hub-tool-link">Open Trade Binder →</span>
+                </article>
+
+                <article class="cd-hub-tool-card" onclick="window.openProxyPrinterModal()">
+                    <div class="cd-hub-tool-top">
+                        <span class="cd-hub-tool-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-printer"></use></svg></span>
+                        <span class="cd-hub-tool-tag">Playtesting</span>
+                    </div>
+                    <h3>3×3 Proxy Sheet Maker</h3>
+                    <p>Turn any decklist or missing-cards list into a print-ready 3×3 PDF proxy sheet for kitchen-table testing before ordering singles.</p>
+                    <span class="cd-hub-tool-link">Open Proxy Maker →</span>
+                </article>
+            </div>
         </div>
     </main>
 
@@ -3249,7 +3388,7 @@
         </div>
         <p>Commander Draft Challenge is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. Not approved or endorsed by Wizards of the Coast. Portions of materials used are property of Wizards of the Coast LLC. © Wizards of the Coast LLC.</p>
         <p class="footer-subtext">Card data, symbols, and high-resolution imagery provided by the <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall API</a> under Community Guidelines. Non-commercial community tool.</p>
-        <span id="appVersion" class="version-tag" onclick="window.openChangelogModal()" title="View Changelog">v12.11</span>
+        <span id="appVersion" class="version-tag" onclick="window.openChangelogModal()" title="View Changelog">v12.12</span>
     </footer>
 
     <!-- Feedback & Bug Report Modal -->
@@ -3493,13 +3632,13 @@
             <span class="mobile-nav-icon"><svg class="ui-icon" aria-hidden="true"><use href="#ico-home"></use></svg></span>
             <span>Home</span>
         </button>
-        <button type="button" class="mobile-nav-item" onclick="window.goToMainMenu(); window.scrollToSection('section-play');">
+        <button type="button" class="mobile-nav-item" onclick="window.openPlayHub()">
             <span class="mobile-nav-icon"><svg class="ui-icon" aria-hidden="true"><use href="#ico-swords"></use></svg></span>
             <span>Play</span>
         </button>
-        <button type="button" class="mobile-nav-item" onclick="window.openCollectionTab('deck')">
+        <button type="button" class="mobile-nav-item" onclick="window.openDeckHub()">
             <span class="mobile-nav-icon"><svg class="ui-icon" aria-hidden="true"><use href="#ico-layers"></use></svg></span>
-            <span>Binder</span>
+            <span>Decks</span>
         </button>
         <button type="button" class="mobile-nav-item" onclick="window.openDeckBuilder()">
             <span class="mobile-nav-icon"><svg class="ui-icon" aria-hidden="true"><use href="#ico-hammer"></use></svg></span>
@@ -3516,15 +3655,15 @@
     </nav>
 
     <!-- Official MTG Lands Knowledge Base -->
-    <script src="./mtg-lands.js?v=12.11"></script>
+    <script src="./mtg-lands.js?v=12.12"></script>
     <!-- Commander Arena scripts kept in repo but disabled from site UI:
-    <script src="./forge-card-scripts.js?v=12.11"></script>
-    <script src="./forge-adapter.js?v=12.11"></script>
-    <script src="./commander-engine.js?v=12.11"></script>
-    <script src="./commander-arena.js?v=12.11"></script>
+    <script src="./forge-card-scripts.js?v=12.12"></script>
+    <script src="./forge-adapter.js?v=12.12"></script>
+    <script src="./commander-engine.js?v=12.12"></script>
+    <script src="./commander-arena.js?v=12.12"></script>
     -->
-    <script src="./collection-hub.js?v=12.11"></script>
-    <script type="module" src="./security-utils.js?v=12.11"></script>
-    <script type="module" src="./script.js?v=12.11"></script>
+    <script src="./collection-hub.js?v=12.12"></script>
+    <script type="module" src="./security-utils.js?v=12.12"></script>
+    <script type="module" src="./script.js?v=12.12"></script>
 </body>
 </html>

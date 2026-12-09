@@ -1,9 +1,9 @@
-import { app, db, auth, functions, googleProvider, discordProvider } from './firebase-setup.js?v=12.11';
+import { app, db, auth, functions, googleProvider, discordProvider } from './firebase-setup.js?v=12.12';
 import { ref, get, update, onValue } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 import { signInWithPopup, signOut, onAuthStateChanged, signInAnonymously, linkWithPopup, signInWithCredential, GoogleAuthProvider, OAuthProvider, linkWithCredential, signInWithRedirect, linkWithRedirect, getRedirectResult } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
 import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-messaging.js";
-import { safeHttpUrl, clearAuthSessionStorage } from './security-utils.js?v=12.11';
+import { safeHttpUrl, clearAuthSessionStorage } from './security-utils.js?v=12.12';
 
 export function initAuthModule(utils, state) {
     const { playSound, showToast } = utils;
