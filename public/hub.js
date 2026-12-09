@@ -1,7 +1,7 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.9';
+import { db, auth, functions } from './firebase-setup.js?v=12.10';
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.9';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.10';
 
 export function initHubModule(utils, state, coreUi) {
     const { playSound, switchView, sanitizeHTML, getRoomCreationTime, getArchives, showToast, getColorBadges } = utils;
@@ -251,7 +251,7 @@ export function initHubModule(utils, state, coreUi) {
     async function loadPreconData() {
         if (localPrecons && localPrecons.length > 0) return localPrecons;
         try {
-            const res = await fetch('./commander-precons.json?v=12.9');
+            const res = await fetch('./commander-precons.json?v=12.10');
             if (res.ok) {
                 localPrecons = await res.json();
                 return localPrecons;
@@ -395,9 +395,6 @@ export function initHubModule(utils, state, coreUi) {
 
             buttonsEl.innerHTML = `
                 <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
-                    <button id="playtestPreconArenaBtn" class="select-btn" style="flex: 1.1; padding: 9px 10px; font-size: 0.82rem; background: linear-gradient(135deg, #ef4444, #b91c1c); border-color: #f87171; font-weight: 800;" title="Playtest this full 100-card Precon in Commander Arena">
-                        ⚔️ Playtest in Arena
-                    </button>
                     <button id="editPreconBuilderBtn" class="select-btn" style="flex: 1; padding: 9px 10px; font-size: 0.82rem; background: linear-gradient(135deg, #f59e0b, #d97706); border-color: #fbbf24; color: #111; font-weight: 800;" title="Open in Native Deck Builder">
                         🛠️ Edit in Builder
                     </button>

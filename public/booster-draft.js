@@ -8,10 +8,10 @@
 // 6. Winchester Draft (2 players, 6 packs, 4 face-up piles, open draft)
 // 7. Rochester / Face-Up Open Draft (1 pack face-up, snake pick order)
 
-import { db, auth } from './firebase-setup.js?v=12.9';
+import { db, auth } from './firebase-setup.js?v=12.10';
 import { ref, get, set, update, onValue, off, remove } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.9';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.10';
 import { 
     fetchSetBoosterCards, 
     generateBoosterPack, 
@@ -22,7 +22,7 @@ import {
     getCardPrice,
     formatCurrency,
     getSetBasicLands 
-} from './booster-simulator.js?v=12.9';
+} from './booster-simulator.js?v=12.10';
 
 // Realtime Database Path for Booster Drafts
 const getDraftDbPath = (suffix = '') => suffix ? `booster_drafts/${suffix}` : 'booster_drafts';
@@ -3424,9 +3424,6 @@ function renderDraftDeckWorkspace(pool, formatId) {
 
                 <!-- Export CTA -->
                 <div class="deck-export-col" style="display:flex; flex-direction:column; gap:6px;">
-                    <button class="select-btn export-deck-cta" style="background: linear-gradient(135deg, #ef4444, #b91c1c); border-color: #f87171; font-weight:800;" onclick="window.playtestDraftInArena()">
-                        ⚔️ Playtest in Arena
-                    </button>
                     <button class="select-btn export-deck-cta" onclick="window.copyDraftDecklist()">
                         📋 Copy Decklist
                     </button>

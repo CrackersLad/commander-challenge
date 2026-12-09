@@ -6,7 +6,7 @@
 // 4. Landing Hub Quick Category Filter
 // ============================================================================
 
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.9';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.10';
 
 let utilsRef = null;
 let stateRef = null;
@@ -57,11 +57,11 @@ function playSfx(id = 'sfx-click') {
 
 const SITE_TOOLS = [
     {
-        id: 'tool-arena',
-        title: '⚔️ Commander Arena (4-Player Sandbox & AI Bots)',
-        subtitle: 'Goldfish your deck or battle 3 AI bots on a full interactive battlefield',
-        keywords: 'playtest arena simulator goldfish bot game table battlefield',
-        action: () => { if (window.openCommanderArena) window.openCommanderArena(); }
+        id: 'tool-simulator',
+        title: '⚡ Match Simulator (10-Game Forge Pod Sim)',
+        subtitle: 'Simulate automated 4-player Commander matches across your pod\'s locked decks',
+        keywords: 'simulator match sim forge pod win rate test',
+        action: () => { if (window.openLobbySimulationModal) window.openLobbySimulationModal(); else if (window.cdOpenActiveOrHostRoom) window.cdOpenActiveOrHostRoom(); }
     },
     {
         id: 'tool-builder',
@@ -69,13 +69,6 @@ const SITE_TOOLS = [
         subtitle: 'Build Commander decks with Auto-Role Tags, WotC Bracket 1-5 & Draw Math',
         keywords: 'deck builder brew armory bracket hypergeometric mana curve',
         action: () => { if (window.openDeckBuilderView) window.openDeckBuilderView(); }
-    },
-    {
-        id: 'tool-tabletop',
-        title: '❤️ 4-Player Tabletop Life & Commander Damage Tracker',
-        subtitle: 'In-person companion for 40 life, 21 commander damage matrix, tax & poison',
-        keywords: 'life counter tracker commander damage poison monarch tabletop in person',
-        action: () => { openTabletopTracker(); }
     },
     {
         id: 'tool-comparator',

@@ -220,7 +220,7 @@ async function fetchArchidektCollection(collectionId, options = {}, onProgress =
                 const dbVal = dbSnap.val();
                 if (dbVal && Array.isArray(dbVal.cards) && dbVal.cards.length > 0) {
                     const age = Date.now() - (dbVal.timestamp || 0);
-                    if (age < 12 * 60 * 60 * 1000) { // 12 hours
+                    if (age < 30 * 24 * 60 * 60 * 1000) { // 30 days unless forceFresh is requested
                         console.log(`[RTDB CACHE] Returning cloud-cached collection for ID ${cleanId} (${dbVal.cards.length} cards)`);
                         collectionCache.set(cleanId, { timestamp: Date.now(), cards: dbVal.cards });
                         if (typeof onProgress === 'function') {
@@ -283,7 +283,10 @@ async function fetchArchidektCollection(collectionId, options = {}, onProgress =
         if (status === 429) {
             throw new HttpError(429, `Archidekt rate limit (HTTP 429) reached for collection ${cleanId}. Please wait a moment before trying again.`);
         }
-        throw new Error(`Failed to fetch collection for ID ${cleanId} (HTTP ${status}). Ensure it is public.`);
+        throw new HttpError(
+            (typeof status === "number" && status >= 400 && status < 500) ? status : 502,
+            `Failed to fetch Archidekt collection #${cleanId} (HTTP ${status}). Ensure the collection is public or try refreshing it.`
+        );
     }
 
     const firstData = await firstRes.json();
@@ -1095,7 +1098,7 @@ function createCompareDecksHandler(deps = {}) {
 
             if (idList.length > 0) {
                 const deckTaskFns = idList.map(idStr => () => fetchSingleDeckFn(idStr));
-                const fetchedDecks = await concurrencyFn(deckTaskFns, 2, 200);
+                const fetchedDecks = await concurrencyFn(deckTaskFns, 4, 100);
                 rawDeckObjects.push(...fetchedDecks);
             }
 
@@ -1217,9 +1220,15 @@ function createCompareDecksHandler(deps = {}) {
             if (card.isCommander || card.canBeCommander) potentialCommanderNames.add(card.originalName);
         }
 
-        const edhrecRanks = (sortCommanders !== false)
-            ? await edhrecRanksFn(Array.from(potentialCommanderNames))
-            : {};
+        let edhrecRanks = {};
+        if (sortCommanders !== false && potentialCommanderNames.size > 0) {
+            try {
+                edhrecRanks = await edhrecRanksFn(Array.from(potentialCommanderNames)) || {};
+            } catch (edhrecErr) {
+                console.warn("[WARN] EDHREC rank lookup failed during compareDecks, continuing without ranks:", edhrecErr?.message || edhrecErr);
+                edhrecRanks = {};
+            }
+        }
 
         // --- 6. Build Detailed Per-Deck Breakdown ---
         const detailedDecks = [];

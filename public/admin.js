@@ -1,9 +1,37 @@
-import { auth, functions } from './firebase-setup.js?v=12.9';
+import { auth, functions } from './firebase-setup.js?v=12.10';
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
-import { setSafeText, delegateEvent } from './security-utils.js?v=12.9';
+import { setSafeText, delegateEvent } from './security-utils.js?v=12.10';
 
 let activeAdminSwitchView = null;
 let adminAuthListenerBound = false;
+let lastCheckedAdminUid = null;
+
+function setAdminButtonsVisible(visible) {
+    const sideBtn = document.getElementById('cdSidebarAdminBtn');
+    const modalBtn = document.getElementById('accountModalAdminBtn');
+    if (sideBtn) sideBtn.style.display = visible ? 'flex' : 'none';
+    if (modalBtn) modalBtn.style.display = visible ? 'block' : 'none';
+}
+
+async function syncAdminButtonVisibility(user) {
+    if (!user || user.isAnonymous) {
+        lastCheckedAdminUid = null;
+        setAdminButtonsVisible(false);
+        return;
+    }
+    if (lastCheckedAdminUid === user.uid) return;
+    lastCheckedAdminUid = user.uid;
+    try {
+        const checkAdminFn = httpsCallable(functions, 'checkAdminStatus');
+        const result = await checkAdminFn();
+        const isAdmin = result?.data?.isAdmin === true;
+        if (auth.currentUser?.uid === user.uid) {
+            setAdminButtonsVisible(isAdmin);
+        }
+    } catch (_) {
+        setAdminButtonsVisible(false);
+    }
+}
 
 function extractPushInfo(uData) {
     const platforms = new Set();
@@ -84,13 +112,20 @@ export function initAdminModule(utils) {
         window.addEventListener('global-auth-changed', (e) => {
             const user = e?.detail?.user;
             if (!user || user.isAnonymous) {
+                lastCheckedAdminUid = null;
+                setAdminButtonsVisible(false);
                 document.getElementById('adminStats')?.replaceChildren();
                 document.getElementById('adminRoomList')?.replaceChildren();
                 if (document.getElementById('view-admin')?.classList.contains('active') && typeof activeAdminSwitchView === 'function') {
                     activeAdminSwitchView('view-landing', false);
                 }
+            } else {
+                syncAdminButtonVisibility(user);
             }
         });
+        if (auth.currentUser && !auth.currentUser.isAnonymous) {
+            syncAdminButtonVisibility(auth.currentUser);
+        }
     }
 
     const syncBtn = document.getElementById('syncArchivesBtn');

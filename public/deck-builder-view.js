@@ -1,8 +1,8 @@
 // Native Standalone Deck Builder, "My Armory" Multi-Deck Manager,
 // Official WotC Bracket 1-5 Analyzer, Auto-Role Tagging, and Hypergeometric Draw Calculator
 
-import { isOfficialGameChanger } from './card-inspector.js?v=12.9';
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.9';
+import { isOfficialGameChanger } from './card-inspector.js?v=12.10';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.10';
 
 const ARMORY_STORAGE_KEY = 'mtg_armory_decks_v1';
 
@@ -541,9 +541,6 @@ export function initDeckBuilderModule(utils, state) {
                         <button type="button" class="secondary-btn" onclick="window._deleteArmoryDeck()" style="padding: 6px 10px; font-size: 0.8rem; color: #f87171;">🗑️</button>
                     </div>
                     <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                        <button type="button" class="select-btn" onclick="window._playtestBuilderDeckInArena()" style="width: auto; padding: 7px 14px; font-size: 0.82rem; background: linear-gradient(135deg, #9333ea, #7e22ce); border-color: #a855f7;">
-                            ⚔️ Playtest in Arena
-                        </button>
                         <button type="button" class="secondary-btn" onclick="window._compareBuilderWithCollection()" style="padding: 7px 12px; font-size: 0.82rem; border-color: #38bdf8; color: #38bdf8;">
                             🔄 Compare Owned
                         </button>

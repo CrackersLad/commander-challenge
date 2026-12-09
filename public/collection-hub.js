@@ -2985,7 +2985,7 @@
                 let popularDecks = [];
 
                 try {
-                    const res = await fetch('./commander-precons.json?v=12.9');
+                    const res = await fetch('./commander-precons.json?v=12.10');
                     if (res.ok) {
                         const preconsData = await res.json();
                         if (Array.isArray(preconsData) && preconsData.length > 0) {
@@ -3021,7 +3021,7 @@
                 }
 
                 try {
-                    const popRes = await fetch('./archidekt-popular-decks.json?v=12.9');
+                    const popRes = await fetch('./archidekt-popular-decks.json?v=12.10');
                     if (popRes.ok) {
                         const popData = await popRes.json();
                         if (Array.isArray(popData) && popData.length > 0) {
@@ -6634,22 +6634,26 @@
 
             // For Archidekt collections (collectionId present), let the server read from its fast RTDB cache
             // instead of uploading thousands of enriched card objects (prevents 413 Payload Too Large & 504 timeouts).
-            // For CSV collections, send a slimmed array containing only fields needed for comparison.
-            const slimCollectionPayload = (!collectionId && Array.isArray(collectionCsvData) && collectionCsvData.length > 0)
-                ? collectionCsvData.map(c => ({
-                    name: c.name || c.card?.oracleCard?.name || c.card?.name || '',
-                    quantity: Number(c.quantity || c.owned || c.count) || 1,
-                    set: (c.set || c.setCode || '').toLowerCase(),
-                    collectorNumber: String(c.collectorNumber || c.collector_number || c.number || '').trim(),
-                    finish: c.finish || (c.isFoil || c.foil ? 'Foil' : 'Normal'),
-                    isFoil: Boolean(c.isFoil || c.foil),
-                    ...(Array.isArray(c.colors) && c.colors.length ? { colors: c.colors } : {}),
-                    ...(c.typeLine ? { typeLine: c.typeLine } : {}),
-                    ...(c.manaCost ? { manaCost: c.manaCost } : {}),
-                    ...(c.isCommander ? { isCommander: true } : {}),
-                    ...(c.edhrecRank ? { edhrecRank: c.edhrecRank } : {})
-                })).filter(c => c.name)
-                : null;
+            // For CSV collections (or fallback if Archidekt API fails), send a slimmed array of comparison fields.
+            const buildSlimCollectionPayload = (cards) => (
+                Array.isArray(cards) && cards.length > 0
+                    ? cards.map(c => ({
+                        name: c.name || c.card?.oracleCard?.name || c.card?.name || '',
+                        quantity: Number(c.quantity || c.owned || c.count) || 1,
+                        set: (c.set || c.setCode || '').toLowerCase(),
+                        collectorNumber: String(c.collectorNumber || c.collector_number || c.number || '').trim(),
+                        finish: c.finish || (c.isFoil || c.foil ? 'Foil' : 'Normal'),
+                        isFoil: Boolean(c.isFoil || c.foil),
+                        ...(Array.isArray(c.colors) && c.colors.length ? { colors: c.colors } : {}),
+                        ...(c.typeLine ? { typeLine: c.typeLine } : {}),
+                        ...(c.manaCost ? { manaCost: c.manaCost } : {}),
+                        ...(c.isCommander ? { isCommander: true } : {}),
+                        ...(c.edhrecRank ? { edhrecRank: c.edhrecRank } : {})
+                    })).filter(c => c.name)
+                    : null
+            );
+
+            const slimCollectionPayload = !collectionId ? buildSlimCollectionPayload(collectionCsvData) : null;
 
             const payload = {
                 collectionId: collectionId || undefined,
@@ -6665,35 +6669,60 @@
                 let response;
                 const authHeaders = await getProtectedAuthHeaders({ 'Content-Type': 'application/json' });
                 const compareFallbackUrl = getFnUrlLocal('compareDecks', 'https://comparedecks-v3miuc3wbq-uc.a.run.app');
-                try {
-                    response = await fetch('/compareDecks', {
-                        method: 'POST',
-                        headers: authHeaders,
-                        body: JSON.stringify(payload)
-                    });
-                    if (!response.ok && response.status !== 400) {
-                        throw new Error(`Hosting gateway returned status ${response.status}`);
+                const postCompare = async (bodyPayload) => {
+                    let res;
+                    try {
+                        res = await fetch('/compareDecks', {
+                            method: 'POST',
+                            headers: authHeaders,
+                            body: JSON.stringify(bodyPayload)
+                        });
+                        if (!res.ok && res.status !== 400) {
+                            throw new Error(`Hosting gateway returned status ${res.status}`);
+                        }
+                    } catch (gatewayErr) {
+                        console.warn("Primary /compareDecks route failed, falling back directly to Cloud Run...", gatewayErr);
+                        res = await fetch(compareFallbackUrl, {
+                            method: 'POST',
+                            headers: authHeaders,
+                            body: JSON.stringify(bodyPayload)
+                        });
                     }
-                } catch (gatewayErr) {
-                    console.warn("Primary /compareDecks route failed, falling back directly to Cloud Run...", gatewayErr);
-                    response = await fetch(compareFallbackUrl, {
-                        method: 'POST',
-                        headers: authHeaders,
-                        body: JSON.stringify(payload)
-                    });
-                }
+                    let parsed;
+                    try {
+                        parsed = await res.json();
+                    } catch (_) {
+                        res = await fetch(compareFallbackUrl, {
+                            method: 'POST',
+                            headers: authHeaders,
+                            body: JSON.stringify(bodyPayload)
+                        });
+                        parsed = await res.json();
+                    }
+                    return { res, parsed };
+                };
 
-                let data;
-                try {
-                    data = await response.json();
-                } catch (parseError) {
-                    console.warn("JSON parsing from primary route failed, retrying Cloud Run directly...");
-                    response = await fetch(compareFallbackUrl, {
-                        method: 'POST',
-                        headers: authHeaders,
-                        body: JSON.stringify(payload)
-                    });
-                    data = await response.json();
+                let { res: firstRes, parsed: data } = await postCompare(payload);
+                response = firstRes;
+
+                // If server-side Archidekt collection fetch failed (e.g. rate limit / 502) and we have local cards cached,
+                // automatically retry using our slimmed local collection snapshot so comparison still succeeds.
+                if ((!response.ok || data?.error) && collectionId && Array.isArray(collectionCsvData) && collectionCsvData.length > 0 && collectionCsvData.length <= 25000) {
+                    const fallbackSlim = buildSlimCollectionPayload(collectionCsvData);
+                    if (fallbackSlim && fallbackSlim.length > 0) {
+                        console.warn("Server collection fetch failed; retrying compareDecks with cached local collection snapshot...");
+                        const retryPayload = {
+                            deckIds,
+                            customDecks: customPastedDecks,
+                            includeSideboards,
+                            includeBasicLands,
+                            collectionData: fallbackSlim,
+                            sortCommanders: true
+                        };
+                        const retryResult = await postCompare(retryPayload);
+                        response = retryResult.res;
+                        data = retryResult.parsed;
+                    }
                 }
 
                 if (!response.ok || data.error) {
@@ -10638,7 +10667,7 @@
         window.loadSampleDemoCollection = async function() {
             try {
                 showToast("✨ Loading Instant Demo Collection (250+ EDH Staples & Commanders)...");
-                const res = await fetch('./commander-cards-cache.json?v=12.9');
+                const res = await fetch('./commander-cards-cache.json?v=12.10');
                 const cacheObj = res.ok ? await res.json() : {};
                 const entries = Object.entries(cacheObj);
 

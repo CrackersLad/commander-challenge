@@ -2,7 +2,7 @@
 // Real-time market pricing (TCGplayer USD, Cardmarket EUR, MTGO TIX)
 // Realistic pack collation, foils, showcase variants, and profit/loss analytics
 
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.9';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.10';
 
 let setCache = new Map(); // setCode -> { cards, rarities, info }
 let currentSimulation = null;
@@ -1880,9 +1880,6 @@ function renderSidebarAnalytics(sim, container) {
             <div class="sidebar-action-btns">
                 <button class="select-btn open-another-btn" onclick="window.crackBoosterProductAgain()">
                     🔄 Open Another ${sim.isCollector ? 'Collector ' : ''}${sim.isBox ? 'Box' : 'Pack'}
-                </button>
-                <button class="select-btn" style="background:linear-gradient(135deg,#ef4444,#b91c1c); border-color:#f87171; font-weight:800;" onclick="window.playBoosterPullsInArena()" title="Build an instant Sealed deck from these pulls and battle in Commander Arena">
-                    ⚔️ Play Sealed in Arena
                 </button>
                 <button class="select-btn" style="background:linear-gradient(135deg,#f59e0b,#d97706); border-color:#fbbf24; color:#111; font-weight:800;" onclick="window.openBoosterPullsInBuilder()" title="Send all pulled cards into the Native Deck Builder">
                     🛠️ Brew in Deck Builder
