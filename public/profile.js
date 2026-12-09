@@ -1,6 +1,6 @@
-import { db, auth } from './firebase-setup.js?v=12.12';
+import { db, auth } from './firebase-setup.js?v=12.13';
 import { ref, get } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.12';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.13';
 
 export function initProfileModule(utils, state) {
     const { playSound, switchView } = utils;

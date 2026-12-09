@@ -1,23 +1,23 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.12';
-import { fetchDeckPriceLocal } from './deck-parser.js?v=12.12';
-import { getArchives } from './data-service.js?v=12.12';
-import { initDeckActionsModule } from './deck-actions.js?v=12.12';
-import { initRoomActionsModule } from './room-actions.js?v=12.12';
-import { initPlayerViewModule } from './player-view.js?v=12.12';
-import { initAdminModule } from './admin.js?v=12.12';
-import { initCalendarModule } from './calendar.js?v=12.12';
-import { initAuthModule } from './auth.js?v=12.12';
-import { initHubModule } from './hub.js?v=12.12';
-import { initProfileModule } from './profile.js?v=12.12';
-import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.12';
-import { initWarRoom, openWarRoom } from './war-room.js?v=12.12';
-import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.12';
-import { initBoosterDraftModule } from './booster-draft.js?v=12.12';
-import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.12';
+import { db, auth, functions } from './firebase-setup.js?v=12.13';
+import { fetchDeckPriceLocal } from './deck-parser.js?v=12.13';
+import { getArchives } from './data-service.js?v=12.13';
+import { initDeckActionsModule } from './deck-actions.js?v=12.13';
+import { initRoomActionsModule } from './room-actions.js?v=12.13';
+import { initPlayerViewModule } from './player-view.js?v=12.13';
+import { initAdminModule } from './admin.js?v=12.13';
+import { initCalendarModule } from './calendar.js?v=12.13';
+import { initAuthModule } from './auth.js?v=12.13';
+import { initHubModule } from './hub.js?v=12.13';
+import { initProfileModule } from './profile.js?v=12.13';
+import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.13';
+import { initWarRoom, openWarRoom } from './war-room.js?v=12.13';
+import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.13';
+import { initBoosterDraftModule } from './booster-draft.js?v=12.13';
+import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.13';
 import { ref, set, get, onValue, update, remove, increment, runTransaction, onDisconnect } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 import { signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
-import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.12';
+import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.13';
 
 window.openCardInspector = openCardInspector;
 
@@ -693,19 +693,18 @@ window.switchView = switchView;
         if (document.querySelector('.modal-overlay.show')) return;
 
         const key = e.key.toLowerCase();
-        if (key === 's') {
+        if (key === 'n' && typeof window.openPlayHub === 'function') {
             e.preventDefault();
-            if (typeof window.openLobbySimulationModal === 'function') window.openLobbySimulationModal();
-            else if (typeof window.cdOpenActiveOrHostRoom === 'function') window.cdOpenActiveOrHostRoom();
-        } else if (key === 'd' && typeof window.openBoosterDraftHub === 'function') {
+            window.openPlayHub();
+        } else if (key === 'c' && typeof window.openDeckHub === 'function') {
             e.preventDefault();
-            window.openBoosterDraftHub();
+            window.openDeckHub();
         } else if (key === 'r' && typeof window.quickRollCommander === 'function') {
             e.preventDefault();
             window.quickRollCommander();
-        } else if (key === 'b' && typeof window.openCollectionTab === 'function') {
+        } else if (key === 'p' && typeof window.quickRollPrecon === 'function') {
             e.preventDefault();
-            window.openCollectionTab('build');
+            window.quickRollPrecon();
         }
     });
 
@@ -2719,8 +2718,8 @@ window.isExplicitSignOut = false;
 initAdminModule(utils);
 initHubModule(utils, state, { initDashboard, initLobby });
 initCalendarModule(utils, state);
-import('./deck-builder-view.js?v=12.12').then(module => module.initDeckBuilderModule(utils, state));
-import('./command-center-extras.js?v=12.12').then(module => module.initCommandCenterExtras(utils, state));
+import('./deck-builder-view.js?v=12.13').then(module => module.initDeckBuilderModule(utils, state));
+import('./command-center-extras.js?v=12.13').then(module => module.initCommandCenterExtras(utils, state));
 initAuthModule(utils, state);
 initProfileModule(utils, state);
 initDeckActionsModule(utils, state);

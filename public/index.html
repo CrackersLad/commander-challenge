@@ -124,12 +124,12 @@
             }
         };
     </script>
-    <link rel="preload" href="./forge-card-scripts.js?v=12.12" as="script">
-    <link rel="stylesheet" href="styles.css?v=12.12">
-    <link rel="stylesheet" href="collection-hub.css?v=12.12">
-    <link rel="stylesheet" href="commander-arena.css?v=12.12">
-    <link rel="stylesheet" href="theme-redesign.css?v=12.12">
-    <link rel="stylesheet" href="command-deck.css?v=12.12">
+    <link rel="preload" href="./forge-card-scripts.js?v=12.13" as="script">
+    <link rel="stylesheet" href="styles.css?v=12.13">
+    <link rel="stylesheet" href="collection-hub.css?v=12.13">
+    <link rel="stylesheet" href="commander-arena.css?v=12.13">
+    <link rel="stylesheet" href="theme-redesign.css?v=12.13">
+    <link rel="stylesheet" href="command-deck.css?v=12.13">
 </head>
 <body>
     <!-- Inline SVG Icon Sprite (Zero extra HTTP requests, inherits currentColor) -->
@@ -261,62 +261,6 @@
         <div class="nav-right">
             <button class="nav-icon-btn nav-hub-btn cd-hide-desktop" onclick="window.goToMainMenu()" title="Home"><svg class="ui-icon" aria-hidden="true"><use href="#ico-home"></use></svg><span class="nav-btn-text">Home</span></button>
 
-            <!-- Play Tools Menu -->
-            <div class="nav-dropdown-wrapper">
-                <button class="nav-icon-btn draft-nav-btn" onclick="window.toggleNavMenu('playMenu', event)" title="Play &amp; Draft"><svg class="ui-icon" aria-hidden="true"><use href="#ico-swords"></use></svg><span class="nav-btn-text">Play</span><svg class="ui-icon" aria-hidden="true"><use href="#ico-chevron-down"></use></svg></button>
-                <div id="playMenu" class="nav-popup-menu" style="display: none;">
-                    <div class="nav-popup-item" onclick="window.goToMainMenu(); window.scrollToSection('section-play'); window.closeAllNavMenus();" style="font-weight: 700;">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-swords"></use></svg> Commander Challenge
-                    </div>
-                    <div class="nav-popup-item" onclick="(window.openLobbySimulationModal ? window.openLobbySimulationModal() : window.cdOpenActiveOrHostRoom()); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-zap"></use></svg> Match Simulator
-                    </div>
-                    <div class="nav-popup-item" onclick="window.openBoosterDraftHub(); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-cards"></use></svg> Booster Draft Lobby
-                    </div>
-                    <div class="nav-popup-item" onclick="window.openBoosterSimulator(); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-package"></use></svg> Booster Simulator
-                    </div>
-                    <div class="nav-popup-item desktop-only-playtester" onclick="window.openPlaytester(); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-flask"></use></svg> Solo Playtester
-                    </div>
-                    <div class="nav-popup-item" onclick="window.openDeckBuilder(); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-hammer"></use></svg> Deck Builder
-                    </div>
-                    <div class="nav-popup-item" onclick="window.openHallOfFame(); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-trophy"></use></svg> Hall of Fame
-                    </div>
-                    <div class="nav-popup-item" onclick="window.openProxyPrinterModal(); window.closeAllNavMenus();" style="border-top: 1px solid var(--border-subtle);">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-printer"></use></svg> 3×3 Proxy Sheet Maker
-                    </div>
-                </div>
-            </div>
-
-            <!-- Collection Tools Menu -->
-            <div class="nav-dropdown-wrapper">
-                <button class="nav-icon-btn booster-nav-btn" onclick="window.toggleNavMenu('collectionMenu', event)" title="Decks &amp; Collection"><svg class="ui-icon" aria-hidden="true"><use href="#ico-layers"></use></svg><span class="nav-btn-text">Collection</span><svg class="ui-icon" aria-hidden="true"><use href="#ico-chevron-down"></use></svg></button>
-                <div id="collectionMenu" class="nav-popup-menu" style="display: none;">
-                    <div class="nav-popup-item" onclick="window.openCollectionTab('deck'); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-refresh"></use></svg> Deck Comparator
-                    </div>
-                    <div class="nav-popup-item" onclick="window.openCollectionTab('trade'); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-handshake"></use></svg> Trade Binder
-                    </div>
-                    <div class="nav-popup-item" onclick="window.openCollectionTab('set'); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-bar-chart"></use></svg> Set Completion
-                    </div>
-                    <div class="nav-popup-item" onclick="window.openCollectionTab('build'); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-zap"></use></svg> What Can I Build?
-                    </div>
-                    <div class="nav-popup-item" onclick="window.openCollectionTab('deck', { openUpgrader: true }); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-sliders"></use></svg> Deck Optimizer
-                    </div>
-                    <div class="nav-popup-item" onclick="window.openCollectionTab('collection'); window.closeAllNavMenus();">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-trending"></use></svg> Collection Insights
-                    </div>
-                </div>
-            </div>
-
             <!-- Settings & Preferences Menu -->
             <div class="nav-dropdown-wrapper">
                 <button class="nav-icon-btn" onclick="window.toggleNavMenu('prefsMenu', event)" title="Appearance &amp; Audio Settings" aria-label="Settings"><svg class="ui-icon" aria-hidden="true"><use href="#ico-settings"></use></svg><span class="nav-btn-text">Settings</span><svg class="ui-icon" aria-hidden="true"><use href="#ico-chevron-down"></use></svg></button>
@@ -353,7 +297,7 @@
                 </div>
             </div>
             
-            <button type="button" class="select-btn cd-topbar-cta" onclick="window.cdStartNewRoom()">+ New room</button>
+            <button type="button" class="select-btn cd-topbar-cta" onclick="window.openPlayHub()">+ New Lobby</button>
 
             <div id="globalAccountBtn" class="nav-account-pill" onclick="window.openAccountModal()" title="Manage Player Identity">
                 <img id="globalAvatar" src="" alt="Avatar" class="nav-avatar" style="display: none;">
@@ -739,7 +683,7 @@
                         <input type="text" id="roomCodeInput" placeholder="CODE" maxlength="4" class="room-code-input" aria-label="4-Letter Room Code">
                         <button type="button" class="secondary-btn join-submit-btn" id="joinBtn">Join Pod</button>
                     </div>
-                    <button type="button" class="select-btn action-cta-btn" id="createBtn">+ Host Challenge</button>
+                    <button type="button" id="createBtn" hidden aria-hidden="true"></button>
                 </div>
             </section>
 
@@ -754,7 +698,7 @@
                                 <span data-step="rules">Rules</span><span data-step="roll">Roll</span><span data-step="lock" class="on">Lock decks</span><span data-step="simulate">Simulate</span>
                             </span>
                         </div>
-                        <button type="button" id="cdPodActionBtn" class="secondary-btn cd-btn-xs" onclick="document.getElementById('createBtn')?.click()">New room</button>
+                        <button type="button" id="cdPodActionBtn" class="secondary-btn cd-btn-xs" onclick="window.openPlayHub()">Start a Lobby</button>
                     </div>
                     <div id="myPlaygroupsList" class="playgroups-grid cd-playgroups-body">
                         <div class="skeleton-card"><div class="skeleton-line w-40"></div><div class="skeleton-line w-65"></div></div>
@@ -767,21 +711,21 @@
                         <span class="cd-panel-hint">Single-key shortcuts</span>
                     </div>
                     <div class="cd-quickstart-list">
-                        <button type="button" class="cd-quick-item cd-quick-featured" onclick="window.openLobbySimulationModal ? window.openLobbySimulationModal() : window.cdOpenActiveOrHostRoom()">
-                            <span class="cd-quick-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-zap"></use></svg></span>
+                        <button type="button" class="cd-quick-item cd-quick-featured" onclick="window.openPlayHub()">
+                            <span class="cd-quick-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-swords"></use></svg></span>
                             <span class="cd-quick-text">
-                                <strong>Simulate pod matches</strong>
-                                <small>10-game Forge simulation</small>
+                                <strong>Start a Lobby</strong>
+                                <small>Commander Challenge or Set Draft</small>
                             </span>
-                            <kbd>S</kbd>
+                            <kbd>N</kbd>
                         </button>
-                        <button type="button" class="cd-quick-item" onclick="window.openBoosterDraftHub()">
-                            <span class="cd-quick-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-cards"></use></svg></span>
+                        <button type="button" class="cd-quick-item" onclick="window.openDeckHub()">
+                            <span class="cd-quick-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-layers"></use></svg></span>
                             <span class="cd-quick-text">
-                                <strong>Join a booster draft</strong>
-                                <small>8-seat pods &amp; sealed limited</small>
+                                <strong>Decks &amp; Collection</strong>
+                                <small>Compare, brew &amp; sync your binder</small>
                             </span>
-                            <kbd>D</kbd>
+                            <kbd>C</kbd>
                         </button>
                         <button type="button" class="cd-quick-item" onclick="window.quickRollCommander()">
                             <span class="cd-quick-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-dice"></use></svg></span>
@@ -791,291 +735,45 @@
                             </span>
                             <kbd>R</kbd>
                         </button>
-                        <button type="button" class="cd-quick-item" onclick="window.openCollectionTab('build')">
-                            <span class="cd-quick-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-layers"></use></svg></span>
+                        <button type="button" class="cd-quick-item" onclick="window.quickRollPrecon()">
+                            <span class="cd-quick-ico"><svg class="ui-icon" aria-hidden="true"><use href="#ico-package"></use></svg></span>
                             <span class="cd-quick-text">
-                                <strong>What can I build?</strong>
-                                <small>Match against your owned cards</small>
+                                <strong>Roll a random precon</strong>
+                                <small>180+ official Commander decks</small>
                             </span>
-                            <kbd>B</kbd>
+                            <kbd>P</kbd>
                         </button>
                     </div>
                 </section>
             </div>
 
-            <!-- Row 2: Pod Color Telemetry (7 cols) + Platform & Vault KPIs (5 cols) -->
-            <div class="cd-bento-row-telemetry">
-                <section class="cd-panel cd-sim-panel">
-                    <div class="cd-panel-header">
-                        <h2 class="cd-panel-title"><svg class="ui-icon" aria-hidden="true"><use href="#ico-zap"></use></svg> Forge Pod Archetype Benchmarks</h2>
-                        <span class="cd-panel-hint">Bracket 3 · 100-Card Commander</span>
-                    </div>
-                    <div class="cd-bar-list">
-                        <div class="cd-bar-row">
-                            <span class="cd-bar-name">Grixis Midrange &amp; Control</span>
-                            <div class="cd-bar-track"><i style="width: 64%; background: var(--mana-u);"></i></div>
-                            <span class="cd-bar-val">28%</span>
-                        </div>
-                        <div class="cd-bar-row">
-                            <span class="cd-bar-name">Boros Aggro &amp; Combat</span>
-                            <div class="cd-bar-track"><i style="width: 58%; background: var(--mana-r);"></i></div>
-                            <span class="cd-bar-val">26%</span>
-                        </div>
-                        <div class="cd-bar-row">
-                            <span class="cd-bar-name">Sultai / 4C Counters</span>
-                            <div class="cd-bar-track"><i style="width: 52%; background: var(--mana-g);"></i></div>
-                            <span class="cd-bar-val">24%</span>
-                        </div>
-                        <div class="cd-bar-row">
-                            <span class="cd-bar-name">5-Color Ramp &amp; Dragons</span>
-                            <div class="cd-bar-track"><i style="width: 48%; background: var(--mana-b);"></i></div>
-                            <span class="cd-bar-val">22%</span>
-                        </div>
-                    </div>
-                </section>
-
-                <section class="cd-kpi-grid" aria-label="Platform and Collection Telemetry">
-                    <div class="cd-kpi-card">
-                        <small>Active Challengers</small>
-                        <b id="stat-players" class="stat-value">--</b>
-                        <em>Registered accounts</em>
-                    </div>
-                    <div class="cd-kpi-card">
-                        <small>Challenge Pods</small>
-                        <b id="stat-rooms" class="stat-value">--</b>
-                        <em>Live &amp; completed</em>
-                    </div>
-                    <div class="cd-kpi-card">
-                        <small>Commanders Rolled</small>
-                        <b id="stat-rolled" class="stat-value highlight">--</b>
-                        <em>Across all rooms</em>
-                    </div>
-                    <div class="cd-kpi-card cd-kpi-clickable" onclick="window.openCollectionTab('collection')" title="Open Collection Insights">
-                        <small>Your Vault</small>
-                        <b id="cdVaultCardCount">Sync →</b>
-                        <em id="cdVaultCardSub">Click to scan binder</em>
-                    </div>
-                </section>
-            </div>
-
-            <!-- Row 3: Full Workspace Directory (Segmented Tabs + Crisp Tool Cards) -->
-            <section class="cd-panel cd-directory-panel">
-                <div class="cd-directory-header">
-                    <h2 class="cd-panel-title">All Workspace Modules</h2>
-                    <div class="intent-selector-grid cd-segmented-tabs" role="tablist" aria-label="Choose workspace category">
-                        <button type="button" class="intent-card active" role="tab" id="intent-tab-play" aria-selected="true" aria-controls="section-play" data-intent="play" onclick="window.selectLandingIntent('play'); void('section-play')">
-                            <svg class="ui-icon" aria-hidden="true"><use href="#ico-swords"></use></svg>
-                            <strong class="intent-card-title">Play &amp; Pods</strong>
-                        </button>
-                        <button type="button" class="intent-card" role="tab" id="intent-tab-draft" aria-selected="false" aria-controls="section-draft" data-intent="draft" onclick="window.selectLandingIntent('draft'); void('section-draft')">
-                            <svg class="ui-icon" aria-hidden="true"><use href="#ico-cards"></use></svg>
-                            <strong class="intent-card-title">Draft &amp; Packs</strong>
-                        </button>
-                        <button type="button" class="intent-card" role="tab" id="intent-tab-collection" aria-selected="false" aria-controls="section-collection" data-intent="collection" onclick="window.selectLandingIntent('collection'); void('section-collection')">
-                            <svg class="ui-icon" aria-hidden="true"><use href="#ico-layers"></use></svg>
-                            <strong class="intent-card-title">Decks &amp; Binder</strong>
-                        </button>
-                        <button type="button" class="intent-card" role="tab" id="intent-tab-inspire" aria-selected="false" aria-controls="section-rolls" data-intent="inspire" onclick="window.selectLandingIntent('inspire'); void('section-rolls')">
-                            <svg class="ui-icon" aria-hidden="true"><use href="#ico-dice"></use></svg>
-                            <strong class="intent-card-title">Quick Rolls</strong>
-                        </button>
-                    </div>
+            <!-- Row 2: Platform & Vault KPI Strip -->
+            <section class="cd-kpi-grid cd-kpi-grid-4" aria-label="Platform and Collection Telemetry">
+                <div class="cd-kpi-card">
+                    <small>Active Challengers</small>
+                    <b id="stat-players" class="stat-value">--</b>
+                    <em>Registered accounts</em>
                 </div>
-
-                <div class="intent-panels-wrapper">
-                    <!-- PANEL 1: PLAY COMMANDER -->
-                    <section class="intent-panel active" id="section-play" role="tabpanel" aria-labelledby="intent-tab-play">
-                        <div class="intent-panel-grid intent-panel-grid-2">
-                            <div class="action-card action-card-primary" onclick="document.getElementById('createBtn')?.click()">
-                                <div class="action-card-media">
-                                    <img src="https://api.scryfall.com/cards/named?exact=Fierce+Guardianship&format=image&version=art_crop" alt="" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'">
-                                </div>
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">Live Playgroup</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-swords"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Commander Challenge</h3>
-                                    <p class="action-card-desc">Host a pod to roll commanders, enforce deck budgets, and simulate 10-game matches.</p>
-                                    <button type="button" class="select-btn action-cta-btn" onclick="document.getElementById('createBtn')?.click(); event.stopPropagation();">Host Room</button>
-                                </div>
-                            </div>
-
-                            <div class="action-card" onclick="window.openLobbySimulationModal ? window.openLobbySimulationModal() : window.cdOpenActiveOrHostRoom()">
-                                <div class="action-card-media">
-                                    <img src="https://api.scryfall.com/cards/named?exact=Sauron%2C+the+Dark+Lord&format=image&version=art_crop" alt="" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'">
-                                </div>
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">Forge Engine</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-zap"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Match Simulator</h3>
-                                    <p class="action-card-desc">Run automated 4-player Commander simulations across your pod's locked decks.</p>
-                                    <button type="button" class="secondary-btn action-cta-btn" onclick="(window.openLobbySimulationModal ? window.openLobbySimulationModal() : window.cdOpenActiveOrHostRoom()); event.stopPropagation();">Open Simulator</button>
-                                </div>
-                            </div>
-                        </div>
-                    </section>
-
-                    <!-- PANEL 2: DRAFT & PACKS -->
-                    <section class="intent-panel" id="section-draft" role="tabpanel" aria-labelledby="intent-tab-draft" hidden>
-                        <div class="intent-panel-grid intent-panel-grid-2">
-                            <div class="action-card action-card-draft" onclick="window.openBoosterDraftHub()">
-                                <div class="action-card-media">
-                                    <img src="https://api.scryfall.com/cards/named?exact=Lotus+Field&format=image&version=art_crop" alt="" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'">
-                                </div>
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">8-Player Limited</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-cards"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Booster Draft Lobby</h3>
-                                    <p class="action-card-desc">Draft with friends or bots across Commander Limited, Cube, Sealed, and Winston formats.</p>
-                                    <button type="button" class="select-btn action-cta-btn" onclick="window.openBoosterDraftHub(); event.stopPropagation();">Start Draft</button>
-                                </div>
-                            </div>
-
-                            <div class="action-card action-card-booster" onclick="window.openBoosterSimulator()">
-                                <div class="action-card-media">
-                                    <img src="https://api.scryfall.com/cards/named?exact=Booster+Tutor&format=image&version=art_crop" alt="" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'">
-                                </div>
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">Pack EV</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-package"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Booster Simulator</h3>
-                                    <p class="action-card-desc">Crack packs or 36-pack boxes for any Magic set with live prices and box EV analytics.</p>
-                                    <button type="button" class="select-btn action-cta-btn" onclick="window.openBoosterSimulator(); event.stopPropagation();">Open Packs</button>
-                                </div>
-                            </div>
-                        </div>
-                    </section>
-
-                    <!-- PANEL 3: DECKS & COLLECTION -->
-                    <section class="intent-panel" id="section-collection" role="tabpanel" aria-labelledby="intent-tab-collection" hidden>
-                        <div class="intent-panel-grid intent-panel-grid-3">
-                            <div class="action-card action-card-comparator" onclick="window.openCollectionTab('deck')">
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">Binder Match</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-refresh"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Deck Comparator</h3>
-                                    <p class="action-card-desc">Check owned vs. missing cards for any Archidekt or Moxfield list.</p>
-                                    <button type="button" class="select-btn action-cta-btn" onclick="window.openCollectionTab('deck'); event.stopPropagation();">Compare Decks</button>
-                                </div>
-                            </div>
-
-                            <div class="action-card action-card-build" onclick="window.openCollectionTab('build')">
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">Deck Finder</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-zap"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">What Can I Build?</h3>
-                                    <p class="action-card-desc">Match your physical binder against top commanders ready to assemble.</p>
-                                    <button type="button" class="select-btn action-cta-btn" onclick="window.openCollectionTab('build'); event.stopPropagation();">Find Builds</button>
-                                </div>
-                            </div>
-
-                            <div class="action-card action-card-trade" onclick="window.openCollectionTab('trade')">
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">Shareable Link</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-handshake"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Trade Binder</h3>
-                                    <p class="action-card-desc">Publish spare singles and match trade wishlists with friends.</p>
-                                    <button type="button" class="secondary-btn action-cta-btn" onclick="window.openCollectionTab('trade'); event.stopPropagation();">Open Binder</button>
-                                </div>
-                            </div>
-
-                            <div class="action-card action-card-sets" onclick="window.openCollectionTab('set')">
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">Set Tracker</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-bar-chart"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Set Completion</h3>
-                                    <p class="action-card-desc">Track collector number progress and missing value by expansion.</p>
-                                    <button type="button" class="secondary-btn action-cta-btn" onclick="window.openCollectionTab('set'); event.stopPropagation();">Track Sets</button>
-                                </div>
-                            </div>
-
-                            <div class="action-card action-card-insights" onclick="window.openCollectionTab('collection')">
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">Analytics</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-trending"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Collection Insights</h3>
-                                    <p class="action-card-desc">Inspect top value staples, color distribution, and total binder worth.</p>
-                                    <button type="button" class="secondary-btn action-cta-btn" onclick="window.openCollectionTab('collection'); event.stopPropagation();">View Insights</button>
-                                </div>
-                            </div>
-
-                            <div class="action-card action-card-ai" onclick="window.openDeckBuilder()">
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">Armory</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-hammer"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Deck Builder &amp; Proxies</h3>
-                                    <p class="action-card-desc">Brew 100-card lists, test opening hands, or print 3×3 proxy sheets.</p>
-                                    <button type="button" class="secondary-btn action-cta-btn" onclick="window.openDeckBuilder(); event.stopPropagation();">Open Builder</button>
-                                </div>
-                            </div>
-                        </div>
-                    </section>
-
-                    <!-- PANEL 4: QUICK INSPIRE -->
-                    <section class="intent-panel" id="section-rolls" role="tabpanel" aria-labelledby="intent-tab-inspire" hidden>
-                        <div class="intent-panel-grid intent-panel-grid-2">
-                            <div class="action-card" onclick="window.quickRollCommander()">
-                                <div class="action-card-media">
-                                    <img src="https://api.scryfall.com/cards/named?exact=Chaos+Warp&format=image&version=art_crop" alt="" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'">
-                                </div>
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">EDHREC</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-dice"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Random Commander</h3>
-                                    <p class="action-card-desc">Spin for a random legendary creature with EDHREC rank and direct deck links.</p>
-                                    <button type="button" class="select-btn action-cta-btn" id="quickRollBtn" onclick="window.quickRollCommander(); event.stopPropagation();">Roll Commander</button>
-                                </div>
-                            </div>
-
-                            <div class="action-card precon-roll-card" onclick="window.quickRollPrecon()">
-                                <div class="action-card-media">
-                                    <img src="https://api.scryfall.com/cards/named?exact=Sol+Ring&format=image&version=art_crop" alt="" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'">
-                                </div>
-                                <div class="action-card-body-inner">
-                                    <div class="action-card-header-row">
-                                        <span class="action-card-badge">180+ Decks</span>
-                                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-package"></use></svg>
-                                    </div>
-                                    <h3 class="action-card-title">Random Precon</h3>
-                                    <p class="action-card-desc">Pick an official Wizards preconstructed Commander deck ready to brew, compare, or simulate.</p>
-                                    <button type="button" class="select-btn action-cta-btn" id="quickRollPreconBtn" onclick="window.quickRollPrecon(); event.stopPropagation();">Roll Precon</button>
-                                </div>
-                            </div>
-                        </div>
-                    </section>
+                <div class="cd-kpi-card">
+                    <small>Challenge Pods</small>
+                    <b id="stat-rooms" class="stat-value">--</b>
+                    <em>Live &amp; completed</em>
+                </div>
+                <div class="cd-kpi-card">
+                    <small>Commanders Rolled</small>
+                    <b id="stat-rolled" class="stat-value highlight">--</b>
+                    <em>Across all rooms</em>
+                </div>
+                <div class="cd-kpi-card cd-kpi-clickable" onclick="window.openCollectionTab('collection')" title="Open Collection Insights">
+                    <small>Your Vault</small>
+                    <b id="cdVaultCardCount">Sync →</b>
+                    <em id="cdVaultCardSub">Click to scan binder</em>
                 </div>
             </section>
 
-            <!-- Compact Activity & Footer Strip -->
+            <!-- Compact Footer Strip -->
             <footer class="cd-footer-strip">
                 <div class="cd-footer-links">
-                    <button type="button" class="landing-feedback-link" onclick="window.openHallOfFame()">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-trophy"></use></svg> Hall of Fame
-                    </button>
-                    <button type="button" class="landing-feedback-link" onclick="window.openProxyPrinterModal()">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#ico-printer"></use></svg> Proxy Sheet Maker
-                    </button>
                     <button type="button" class="landing-feedback-link" onclick="window.openFeedbackModal()">
                         <svg class="ui-icon" aria-hidden="true"><use href="#ico-message"></use></svg> Send Feedback
                     </button>
@@ -3388,7 +3086,7 @@
         </div>
         <p>Commander Draft Challenge is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. Not approved or endorsed by Wizards of the Coast. Portions of materials used are property of Wizards of the Coast LLC. © Wizards of the Coast LLC.</p>
         <p class="footer-subtext">Card data, symbols, and high-resolution imagery provided by the <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall API</a> under Community Guidelines. Non-commercial community tool.</p>
-        <span id="appVersion" class="version-tag" onclick="window.openChangelogModal()" title="View Changelog">v12.12</span>
+        <span id="appVersion" class="version-tag" onclick="window.openChangelogModal()" title="View Changelog">v12.13</span>
     </footer>
 
     <!-- Feedback & Bug Report Modal -->
@@ -3655,15 +3353,15 @@
     </nav>
 
     <!-- Official MTG Lands Knowledge Base -->
-    <script src="./mtg-lands.js?v=12.12"></script>
+    <script src="./mtg-lands.js?v=12.13"></script>
     <!-- Commander Arena scripts kept in repo but disabled from site UI:
-    <script src="./forge-card-scripts.js?v=12.12"></script>
-    <script src="./forge-adapter.js?v=12.12"></script>
-    <script src="./commander-engine.js?v=12.12"></script>
-    <script src="./commander-arena.js?v=12.12"></script>
+    <script src="./forge-card-scripts.js?v=12.13"></script>
+    <script src="./forge-adapter.js?v=12.13"></script>
+    <script src="./commander-engine.js?v=12.13"></script>
+    <script src="./commander-arena.js?v=12.13"></script>
     -->
-    <script src="./collection-hub.js?v=12.12"></script>
-    <script type="module" src="./security-utils.js?v=12.12"></script>
-    <script type="module" src="./script.js?v=12.12"></script>
+    <script src="./collection-hub.js?v=12.13"></script>
+    <script type="module" src="./security-utils.js?v=12.13"></script>
+    <script type="module" src="./script.js?v=12.13"></script>
 </body>
 </html>
