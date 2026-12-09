@@ -1,6 +1,6 @@
-import { db } from './firebase-setup.js?v=12.10';
+import { db } from './firebase-setup.js?v=12.11';
 import { ref, runTransaction, update, get } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.10';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.11';
 
 export function renderAsyncDraft(activeDraft, container, s, currentPlayerId, players, utils) {
     const myQueue = activeDraft.queues ? activeDraft.queues[currentPlayerId] : [];

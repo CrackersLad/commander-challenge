@@ -1,5 +1,5 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.10';
-import { fetchDeckPriceLocal, fetchDeckFromAPI } from './deck-parser.js?v=12.10';
+import { db, auth, functions } from './firebase-setup.js?v=12.11';
+import { fetchDeckPriceLocal, fetchDeckFromAPI } from './deck-parser.js?v=12.11';
 import { ref, get, update } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 
