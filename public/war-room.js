@@ -1,7 +1,7 @@
 // Pod Meta & Deck Scouting Radar ("The War Room")
-import { auth, functions } from './firebase-setup.js?v=12.13';
+import { auth, functions } from './firebase-setup.js?v=12.14';
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.13';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.14';
 
 export function initWarRoom(db, state, utils) {
     const { playSound, showToast } = utils;

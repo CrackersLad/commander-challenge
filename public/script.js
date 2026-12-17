@@ -1,23 +1,23 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.13';
-import { fetchDeckPriceLocal } from './deck-parser.js?v=12.13';
-import { getArchives } from './data-service.js?v=12.13';
-import { initDeckActionsModule } from './deck-actions.js?v=12.13';
-import { initRoomActionsModule } from './room-actions.js?v=12.13';
-import { initPlayerViewModule } from './player-view.js?v=12.13';
-import { initAdminModule } from './admin.js?v=12.13';
-import { initCalendarModule } from './calendar.js?v=12.13';
-import { initAuthModule } from './auth.js?v=12.13';
-import { initHubModule } from './hub.js?v=12.13';
-import { initProfileModule } from './profile.js?v=12.13';
-import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.13';
-import { initWarRoom, openWarRoom } from './war-room.js?v=12.13';
-import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.13';
-import { initBoosterDraftModule } from './booster-draft.js?v=12.13';
-import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.13';
+import { db, auth, functions } from './firebase-setup.js?v=12.14';
+import { fetchDeckPriceLocal } from './deck-parser.js?v=12.14';
+import { getArchives } from './data-service.js?v=12.14';
+import { initDeckActionsModule } from './deck-actions.js?v=12.14';
+import { initRoomActionsModule } from './room-actions.js?v=12.14';
+import { initPlayerViewModule } from './player-view.js?v=12.14';
+import { initAdminModule } from './admin.js?v=12.14';
+import { initCalendarModule } from './calendar.js?v=12.14';
+import { initAuthModule } from './auth.js?v=12.14';
+import { initHubModule } from './hub.js?v=12.14';
+import { initProfileModule } from './profile.js?v=12.14';
+import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.14';
+import { initWarRoom, openWarRoom } from './war-room.js?v=12.14';
+import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.14';
+import { initBoosterDraftModule } from './booster-draft.js?v=12.14';
+import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.14';
 import { ref, set, get, onValue, update, remove, increment, runTransaction, onDisconnect } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 import { signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
-import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.13';
+import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.14';
 
 window.openCardInspector = openCardInspector;
 
@@ -2568,30 +2568,34 @@ function initDashboard() {
                     armoryInfoHtml += `<p style="margin: 10px 0 0 0; font-size: 0.82rem; color: #888; font-style: italic;">🔒 Deck URL Hidden (Blind Draft)</p>`;
                 } else {
                     const safeDeckHref = safeHttpUrl(pData.deck, '');
-                    armoryInfoHtml += `<div style="display:flex; align-items:center; justify-content:center; gap:10px; margin-top:8px;">`;
+                    armoryInfoHtml += `<div style="display:flex; align-items:center; justify-content:center; gap:10px; margin-top:10px;">`;
                     if (safeDeckHref) {
-                        armoryInfoHtml += `<a href="${escapeHtml(safeDeckHref)}" target="_blank" rel="noopener noreferrer" style="font-size: 0.85rem; color:#d4af37;" data-action="play-click">View Deck ↗</a>`;
+                        armoryInfoHtml += `<a href="${escapeHtml(safeDeckHref)}" target="_blank" rel="noopener noreferrer" class="cd-card-deck-link" data-action="play-click">View Decklist ↗</a>`;
                     } else {
                         armoryInfoHtml += `<span style="font-size: 0.85rem; color:#888;">Invalid Deck URL</span>`;
                     }
-                    armoryInfoHtml += `<span class="desktop-only-playtester" style="color:#555;">•</span>`;
-                    armoryInfoHtml += `<button type="button" class="desktop-only-playtester" data-action="test-player-deck" data-player-id="${escapeHtml(id)}" style="background:none; border:none; padding:0; cursor:pointer; font-size: 0.85rem; color:#34d399; font-weight:600; text-decoration:none;" title="Launch this deck in the AI Arena">⚔️ Test Deck ↗</button>`;
                     armoryInfoHtml += `</div>`;
                 }
             }
             
             if (id === currentPlayerId && hasPicked) {
-                armoryInfoHtml += `<div style="margin-top: 15px; display: flex; flex-direction: column; gap: 8px;">`;
-                armoryInfoHtml += `<button type="button" class="select-btn" style="width: 100%; font-size: 0.9rem;" data-action="open-player-view">Update Link</button>`;
+                armoryInfoHtml += `<div class="cd-card-action-stack">`;
+                armoryInfoHtml += `<button type="button" class="select-btn cd-card-primary-btn" data-action="open-player-view">${pData.deck ? 'Update Deck Link' : 'Submit Deck Link'}</button>`;
                 if (pData.deck) {
-                    armoryInfoHtml += `<button type="button" class="select-btn desktop-only-playtester" style="width: 100%; font-size: 0.88rem; background: linear-gradient(135deg, #10b981, #059669); border-color: rgba(16,185,129,0.5); font-weight: 700; box-shadow: 0 4px 15px rgba(16,185,129,0.25);" data-action="test-my-deck">⚔️ Test Deck in AI Arena</button>`;
-                    armoryInfoHtml += `<button type="button" class="select-btn" style="width: 100%; font-size: 0.9rem; background-color: #4a4a5e; border-color: #696982;" data-action="refresh-my-price">Refresh Price</button>`;
-                    armoryInfoHtml += `<button type="button" class="select-btn" style="width: 100%; font-size: 0.9rem; background-color: #6a4a4a; border-color: #826969;" data-action="lock-my-price">Lock In Price</button>`;
-                    armoryInfoHtml += `<button type="button" class="select-btn" style="width: 100%; font-size: 0.85rem; background: linear-gradient(135deg, #0284c7, #0ea5e9); border-color: rgba(56,189,248,0.4);" data-action="compare-my-deck">🔄 Compare to My Collection</button>`;
-                    armoryInfoHtml += `<button type="button" class="select-btn" style="width: 100%; font-size: 0.85rem; background: linear-gradient(135deg, #8b5cf6, #a855f7); border-color: rgba(168,85,247,0.4);" data-action="upgrade-my-deck">🧠 AI Upgrades from Collection</button>`;
-                } else {
-                    const testLabel = safeSelected ? `⚔️ Test ${safeSelected} vs Bot` : `⚔️ Test Deck vs Bot`;
-                    armoryInfoHtml += `<button type="button" class="select-btn desktop-only-playtester" style="width: 100%; font-size: 0.85rem; background: rgba(16,185,129,0.15); border: 1px dashed #10b981; color: #34d399;" data-action="test-my-deck">${testLabel}</button>`;
+                    armoryInfoHtml += `
+                        <details class="cd-card-tools-drawer">
+                            <summary class="cd-card-tools-summary">
+                                <span>Deck Tools</span>
+                                <span class="cd-drawer-chevron" aria-hidden="true">▾</span>
+                            </summary>
+                            <div class="cd-card-tools-grid">
+                                <button type="button" class="secondary-btn cd-tool-mini-btn" data-action="refresh-my-price">🔄 Refresh Price</button>
+                                <button type="button" class="secondary-btn cd-tool-mini-btn" data-action="lock-my-price">🔒 Lock Price</button>
+                                <button type="button" class="secondary-btn cd-tool-mini-btn" data-action="compare-my-deck">📦 Compare Binder</button>
+                                <button type="button" class="secondary-btn cd-tool-mini-btn" data-action="upgrade-my-deck">✨ AI Upgrades</button>
+                            </div>
+                        </details>
+                    `;
                 }
                 armoryInfoHtml += `</div>`;
             }
@@ -2599,12 +2603,18 @@ function initDashboard() {
             html += armoryInfoHtml;
 
             if (isHost) {
-                html += `<div style="margin-top:15px; border-top:1px solid rgba(212,175,55,0.2); padding-top:15px; display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">`;
-                html += `<button type="button" class="host-action-btn clear" data-action="clear-player" data-player-id="${escapeHtml(id)}">Wipe</button>`;
-                if (id !== currentPlayerId) {
-                    html += `<button type="button" class="host-action-btn kick" data-action="kick-player" data-player-id="${escapeHtml(id)}">Kick</button>`;
-                }
-                html += `</div>`;
+                html += `
+                    <details class="cd-host-tools-drawer">
+                        <summary class="cd-host-tools-summary">
+                            <span>Host Controls</span>
+                            <span class="cd-drawer-chevron" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="cd-host-tools-row">
+                            <button type="button" class="host-action-btn clear" data-action="clear-player" data-player-id="${escapeHtml(id)}">Wipe Pick</button>
+                            ${id !== currentPlayerId ? `<button type="button" class="host-action-btn kick" data-action="kick-player" data-player-id="${escapeHtml(id)}">Kick Player</button>` : ''}
+                        </div>
+                    </details>
+                `;
             }
 
             html += `</div>`; dashboardHtml += html;
@@ -2718,8 +2728,8 @@ window.isExplicitSignOut = false;
 initAdminModule(utils);
 initHubModule(utils, state, { initDashboard, initLobby });
 initCalendarModule(utils, state);
-import('./deck-builder-view.js?v=12.13').then(module => module.initDeckBuilderModule(utils, state));
-import('./command-center-extras.js?v=12.13').then(module => module.initCommandCenterExtras(utils, state));
+import('./deck-builder-view.js?v=12.14').then(module => module.initDeckBuilderModule(utils, state));
+import('./command-center-extras.js?v=12.14').then(module => module.initCommandCenterExtras(utils, state));
 initAuthModule(utils, state);
 initProfileModule(utils, state);
 initDeckActionsModule(utils, state);

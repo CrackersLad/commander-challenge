@@ -124,12 +124,12 @@
             }
         };
     </script>
-    <link rel="preload" href="./forge-card-scripts.js?v=12.13" as="script">
-    <link rel="stylesheet" href="styles.css?v=12.13">
-    <link rel="stylesheet" href="collection-hub.css?v=12.13">
-    <link rel="stylesheet" href="commander-arena.css?v=12.13">
-    <link rel="stylesheet" href="theme-redesign.css?v=12.13">
-    <link rel="stylesheet" href="command-deck.css?v=12.13">
+    <link rel="preload" href="./forge-card-scripts.js?v=12.14" as="script">
+    <link rel="stylesheet" href="styles.css?v=12.14">
+    <link rel="stylesheet" href="collection-hub.css?v=12.14">
+    <link rel="stylesheet" href="commander-arena.css?v=12.14">
+    <link rel="stylesheet" href="theme-redesign.css?v=12.14">
+    <link rel="stylesheet" href="command-deck.css?v=12.14">
 </head>
 <body>
     <!-- Inline SVG Icon Sprite (Zero extra HTTP requests, inherits currentColor) -->
@@ -1094,47 +1094,55 @@
                                 </select>
                             </div>
                         </div>
-
-                        <div class="settings-panel">
-                            <h4>🎲 Pool Restrictions</h4>
-
-                            <label class="toggle-label">
-                                <div class="toggle-switch"><input type="checkbox" id="settingNoPartner" checked><span class="slider"></span></div>
-                                Exclude "Partner" Commanders
-                            </label>
-
-                            <label class="toggle-label" style="margin-top: 15px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 15px;">
-                                <div class="toggle-switch"><input type="checkbox" id="toggleRank" checked><span class="slider"></span></div>
-                                <div style="flex:1;">EDHREC Rank Range <span id="rankRangeInfo" style="color: #888; font-size: 0.8rem; margin-left: 5px;"></span></div>
-                                <span class="tooltip">?<span class="tooltiptext">#1 is most popular. Higher rank = less popular.</span></span>
-                            </label>
-                            <div class="rank-inputs" style="margin-bottom: 10px;">
-                                <label>Worst Rank (#):</label> <input type="number" id="settingMax" value="500">
-                                <label>Best Rank (#):</label> <input type="number" id="settingMin" value="1">
-                            </div>
-                        </div>
-
-                        <div class="settings-panel" id="rule0Panel">
-                            <h4>📜 Rule 0 & Custom Banlists</h4>
-                            <div class="settings-full">
-                                <label>Custom Banned Cards: <span class="tooltip">?<span class="tooltiptext">Comma-separated card names banned by house rule in this pod (e.g. Sol Ring, Thassa's Oracle).</span></span></label>
-                                <input type="text" id="settingCustomBannedCards" placeholder="e.g. Sol Ring, Thassa's Oracle">
-                            </div>
-                            <div class="settings-full" style="margin-top: 10px;">
-                                <label>House Rule Allowed Cards: <span class="tooltip">?<span class="tooltiptext">Comma-separated card names unbanned by house rule in this pod (e.g. Golos, Tireless Pilgrim).</span></span></label>
-                                <input type="text" id="settingCustomAllowedCards" placeholder="e.g. Golos, Tireless Pilgrim">
-                            </div>
-                        </div>
-
-                        <div class="settings-panel" id="webhookPanel">
-                            <h4>🤖 Discord Webhook</h4>
-                            <div class="settings-full">
-                                <label>Webhook URL (Optional): <span class="tooltip">?<span class="tooltiptext">Channel Settings > Integrations > Webhooks > New Webhook.</span></span></label>
-                                <input type="text" id="settingDiscordWebhook" placeholder="https://discord.com/api/webhooks/...">
-                                <button type="button" class="webhook-test-btn" onclick="window.testLobbyDiscordWebhook()">🔔 Send Test Notification</button>
-                            </div>
-                        </div>
                     </div>
+
+                    <details class="cd-advanced-settings">
+                        <summary class="cd-advanced-settings-summary">
+                            <span>⚙️ Advanced Rules, Banlists &amp; Discord Webhook</span>
+                            <span class="cd-drawer-chevron" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="host-settings-grid cd-advanced-settings-grid">
+                            <div class="settings-panel">
+                                <h4>🎲 Pool Restrictions</h4>
+
+                                <label class="toggle-label">
+                                    <div class="toggle-switch"><input type="checkbox" id="settingNoPartner" checked><span class="slider"></span></div>
+                                    Exclude "Partner" Commanders
+                                </label>
+
+                                <label class="toggle-label" style="margin-top: 15px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 15px;">
+                                    <div class="toggle-switch"><input type="checkbox" id="toggleRank" checked><span class="slider"></span></div>
+                                    <div style="flex:1;">EDHREC Rank Range <span id="rankRangeInfo" style="color: #888; font-size: 0.8rem; margin-left: 5px;"></span></div>
+                                    <span class="tooltip">?<span class="tooltiptext">#1 is most popular. Higher rank = less popular.</span></span>
+                                </label>
+                                <div class="rank-inputs" style="margin-bottom: 10px;">
+                                    <label>Worst Rank (#):</label> <input type="number" id="settingMax" value="500">
+                                    <label>Best Rank (#):</label> <input type="number" id="settingMin" value="1">
+                                </div>
+                            </div>
+
+                            <div class="settings-panel" id="rule0Panel">
+                                <h4>📜 Rule 0 & Custom Banlists</h4>
+                                <div class="settings-full">
+                                    <label>Custom Banned Cards: <span class="tooltip">?<span class="tooltiptext">Comma-separated card names banned by house rule in this pod (e.g. Sol Ring, Thassa's Oracle).</span></span></label>
+                                    <input type="text" id="settingCustomBannedCards" placeholder="e.g. Sol Ring, Thassa's Oracle">
+                                </div>
+                                <div class="settings-full" style="margin-top: 10px;">
+                                    <label>House Rule Allowed Cards: <span class="tooltip">?<span class="tooltiptext">Comma-separated card names unbanned by house rule in this pod (e.g. Golos, Tireless Pilgrim).</span></span></label>
+                                    <input type="text" id="settingCustomAllowedCards" placeholder="e.g. Golos, Tireless Pilgrim">
+                                </div>
+                            </div>
+
+                            <div class="settings-panel" id="webhookPanel">
+                                <h4>🤖 Discord Webhook</h4>
+                                <div class="settings-full">
+                                    <label>Webhook URL (Optional): <span class="tooltip">?<span class="tooltiptext">Channel Settings > Integrations > Webhooks > New Webhook.</span></span></label>
+                                    <input type="text" id="settingDiscordWebhook" placeholder="https://discord.com/api/webhooks/...">
+                                    <button type="button" class="webhook-test-btn" onclick="window.testLobbyDiscordWebhook()">🔔 Send Test Notification</button>
+                                </div>
+                            </div>
+                        </div>
+                    </details>
 
                     <!-- Host Start Bar -->
                     <div id="hostActionButtons" class="host-action-bar">
@@ -1161,22 +1169,22 @@
                 
                 <div id="battleInfoDisplay"></div>
 
-                <!-- Segmented Action Navigation Chips -->
-                <div class="dashboard-action-ribbon">
-                    <button class="action-chip war-room-chip" onclick="window.triggerWarRoomModal()" style="background: rgba(212, 175, 55, 0.15); border-color: var(--gold); color: var(--gold);">📊 War Room</button>
-                    <button class="action-chip sim-chip" id="lobbySimBtn" onclick="window.openLobbySimulationModal()" style="background: rgba(16, 185, 129, 0.15); border-color: #10b981; color: #10b981;">⚡ Simulate Matches</button>
-                    <button class="action-chip" onclick="window.copyMatchSummary()">📋 Match Summary</button>
-                    <button class="action-chip analytics-chip" onclick="window.openLeaderboard()">🏆 Leaderboard</button>
-                    <button id="burnLogBtn" class="action-chip burn-chip" onclick="window.openBurnLog()" style="display:none;">🔥 Burn Log</button>
-                    <button class="action-chip rules-chip" onclick="window.openRulesModal()">📜 Rules</button>
-                    <button class="action-chip avail-chip" onclick="window.openAvailability()">📅 Availability</button>
-                    
+                <!-- Focused Action Navigation Ribbon -->
+                <div class="dashboard-action-ribbon cd-dash-ribbon">
+                    <button type="button" class="action-chip war-room-chip cd-chip-primary" onclick="window.triggerWarRoomModal()">📊 War Room</button>
+                    <button type="button" class="action-chip sim-chip cd-chip-emerald" id="lobbySimBtn" onclick="window.openLobbySimulationModal()">⚡ Simulate</button>
+                    <button type="button" class="action-chip avail-chip" onclick="window.openAvailability()">📅 Availability</button>
+                    <button type="button" id="burnLogBtn" class="action-chip burn-chip" onclick="window.openBurnLog()" style="display:none;">🔥 Burn Log</button>
+
                     <div class="dropdown">
-                        <button id="moreActionsBtn" class="action-chip more-chip">••• Menu</button>
+                        <button type="button" id="moreActionsBtn" class="action-chip more-chip">••• Pod Tools</button>
                         <div id="moreActionsDropdown" class="dropdown-content">
-                            <a href="#" onclick="window.goToMainMenu(); return false;">🏠 Return to Hub</a>
-                            <a href="#" id="resetLobbyDropdownBtn" onclick="window.resetToLobby(); return false;" style="display: none;">🔄 Reset Lobby</a>
+                            <a href="#" onclick="window.openLeaderboard(); return false;">🏆 Leaderboard</a>
+                            <a href="#" onclick="window.openRulesModal(); return false;">📜 Pod Rules</a>
+                            <a href="#" onclick="window.copyMatchSummary(); return false;">📋 Copy Match Summary</a>
                             <a href="#" id="refreshAllDropdownBtn" onclick="window.refreshAllPrices(); return false;" style="display: none;">🔄 Refresh All Prices</a>
+                            <a href="#" id="resetLobbyDropdownBtn" onclick="window.resetToLobby(); return false;" style="display: none;">↺ Reset Lobby</a>
+                            <a href="#" onclick="window.goToMainMenu(); return false;">🏠 Return to Dashboard</a>
                             <a href="#" onclick="window.leaveChallenge(); return false;" class="danger-link">🚪 Leave Playgroup</a>
                         </div>
                     </div>
@@ -3086,7 +3094,7 @@
         </div>
         <p>Commander Draft Challenge is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. Not approved or endorsed by Wizards of the Coast. Portions of materials used are property of Wizards of the Coast LLC. © Wizards of the Coast LLC.</p>
         <p class="footer-subtext">Card data, symbols, and high-resolution imagery provided by the <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall API</a> under Community Guidelines. Non-commercial community tool.</p>
-        <span id="appVersion" class="version-tag" onclick="window.openChangelogModal()" title="View Changelog">v12.13</span>
+        <span id="appVersion" class="version-tag" onclick="window.openChangelogModal()" title="View Changelog">v12.14</span>
     </footer>
 
     <!-- Feedback & Bug Report Modal -->
@@ -3353,15 +3361,15 @@
     </nav>
 
     <!-- Official MTG Lands Knowledge Base -->
-    <script src="./mtg-lands.js?v=12.13"></script>
+    <script src="./mtg-lands.js?v=12.14"></script>
     <!-- Commander Arena scripts kept in repo but disabled from site UI:
-    <script src="./forge-card-scripts.js?v=12.13"></script>
-    <script src="./forge-adapter.js?v=12.13"></script>
-    <script src="./commander-engine.js?v=12.13"></script>
-    <script src="./commander-arena.js?v=12.13"></script>
+    <script src="./forge-card-scripts.js?v=12.14"></script>
+    <script src="./forge-adapter.js?v=12.14"></script>
+    <script src="./commander-engine.js?v=12.14"></script>
+    <script src="./commander-arena.js?v=12.14"></script>
     -->
-    <script src="./collection-hub.js?v=12.13"></script>
-    <script type="module" src="./security-utils.js?v=12.13"></script>
-    <script type="module" src="./script.js?v=12.13"></script>
+    <script src="./collection-hub.js?v=12.14"></script>
+    <script type="module" src="./security-utils.js?v=12.14"></script>
+    <script type="module" src="./script.js?v=12.14"></script>
 </body>
 </html>
