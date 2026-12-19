@@ -1,7 +1,7 @@
 importScripts('https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/9.22.0/firebase-messaging-compat.js');
 
-const CACHE_NAME = 'cmdr-draft-cache-v12.16';
+const CACHE_NAME = 'cmdr-draft-cache-v12.17';
 const urlsToCache = [
   '/',
   '/index.html',
@@ -29,7 +29,14 @@ const urlsToCache = [
   '/booster-simulator.js',
   '/booster-draft.js',
   '/war-room.js',
+  '/collection-storage.js',
   '/collection-hub.js',
+  '/collection-trade.js',
+  '/collection-build.js',
+  '/collection-insights.js',
+  '/collection-ai-optimizer.js',
+  '/collection-cross-deck.js',
+  '/collection-sets.js',
   '/collection-hub.css',
   '/commander-precons.json',
   '/profile.js',

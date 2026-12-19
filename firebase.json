@@ -6,7 +6,10 @@
       "**/.*",
       "**/node_modules/**",
       "**/arena-v1-backup/**",
-      "**/forge-engine/forge-gui-desktop-2.0.14-jar-with-dependencies.jar"
+      "**/forge-engine/forge-gui-desktop-2.0.14-jar-with-dependencies.jar",
+      "**/forge-engine/res/**",
+      "**/forge-engine/decks/**",
+      "**/forge-engine/*.jar"
     ],
     "headers": [
       {

@@ -2265,3 +2265,938 @@ textarea:focus {
     color: #92400e !important;
     border-color: #d1d5db !important;
 }
+
+/* ============================================================================
+   5. NEW COMMANDER CHALLENGE COMPONENTS (Invite Modal, Stepper, Trophy Banner)
+   ============================================================================ */
+
+/* 5A. 1-Step Friend Invite Welcome Modal */
+.cd-invite-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 10050;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(6, 8, 12, 0.78);
+}
+
+.cd-invite-modal-backdrop[hidden] {
+    display: none;
+}
+
+.cd-invite-modal {
+    position: relative;
+    width: min(440px, calc(100vw - 24px));
+    max-width: calc(100vw - 24px);
+    background: var(--bg-surface);
+    border: 1px solid var(--accent-border);
+    border-radius: 14px;
+    padding: 24px 22px 20px;
+    color: var(--text-main);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-sizing: border-box;
+}
+
+.cd-invite-modal::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 20px;
+    right: 20px;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    border-radius: 2px;
+}
+
+.cd-invite-modal h2,
+.cd-invite-modal h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--text-main);
+    line-height: 1.25;
+}
+
+.cd-invite-modal p {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+
+.cd-invite-modal .cd-invite-code-badge,
+.cd-invite-modal .cd-invite-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    align-self: flex-start;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: var(--accent-muted);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+}
+
+.cd-invite-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.cd-invite-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    letter-spacing: 0.03em;
+}
+
+.cd-invite-modal input[type="text"],
+.cd-invite-input {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 10px 14px;
+    font-size: 0.96rem;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    color: var(--text-main);
+    border-radius: 9px;
+}
+
+.cd-invite-modal-actions,
+.cd-invite-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 4px;
+    flex-wrap: wrap;
+}
+
+.cd-invite-modal-actions .select-btn,
+.cd-invite-join-btn {
+    flex: 1 1 180px;
+    min-height: 44px;
+}
+
+.cd-invite-cancel-btn {
+    min-height: 44px;
+}
+
+.cd-invite-modal-close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.cd-invite-modal-close:hover {
+    background: var(--bg-elevated);
+    border-color: var(--border-strong);
+    color: var(--text-main);
+}
+
+/* 5B. 4-Step Lobby Progress Stepper */
+.cd-room-stepper {
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cd-room-stepper-track,
+.cd-stepper-track {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    align-items: stretch;
+}
+
+/* Support flat markup where .cd-step-item is a direct child of .cd-room-stepper */
+.cd-room-stepper:not(:has(.cd-room-stepper-track)):not(:has(.cd-stepper-track)) {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.cd-room-stepper:not(:has(.cd-room-stepper-track)):not(:has(.cd-stepper-track)) .cd-stepper-hint {
+    grid-column: 1 / -1;
+}
+
+.cd-step-item,
+.cd-stepper-step {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.25;
+    min-width: 0;
+    transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
+}
+
+.cd-step-item .cd-step-num,
+.cd-step-item .cd-step-dot,
+.cd-stepper-step .cd-stepper-dot {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 700;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    color: var(--text-secondary);
+}
+
+.cd-step-item .cd-step-label,
+.cd-stepper-step .cd-stepper-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cd-step-item.is-done,
+.cd-stepper-step.is-completed {
+    background: rgba(79, 212, 143, 0.09);
+    border-color: rgba(79, 212, 143, 0.34);
+    color: var(--status-ok);
+}
+
+.cd-step-item.is-done .cd-step-num,
+.cd-step-item.is-done .cd-step-dot,
+.cd-stepper-step.is-completed .cd-stepper-dot {
+    background: var(--status-ok);
+    border-color: var(--status-ok);
+    color: #09130d;
+}
+
+.cd-step-item.is-active,
+.cd-stepper-step.is-active {
+    background: var(--accent-muted);
+    border-color: var(--accent-border);
+    color: var(--text-main);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.cd-step-item.is-active .cd-step-num,
+.cd-step-item.is-active .cd-step-dot,
+.cd-stepper-step.is-active .cd-stepper-dot {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+}
+
+.cd-stepper-hint {
+    margin: 0;
+    padding-top: 2px;
+    font-size: 0.79rem;
+    color: var(--text-secondary);
+    line-height: 1.4;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cd-stepper-hint-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--accent-muted);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+/* 5C. Post-Game Champion / Trophy Summary Banner */
+.cd-trophy-banner {
+    position: relative;
+    width: 100%;
+    box-sizing: border-box;
+    background:
+        radial-gradient(circle at top right, rgba(232, 176, 74, 0.16), transparent 55%),
+        var(--bg-surface);
+    border: 1px solid var(--accent-border);
+    border-left: 4px solid var(--accent);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin: 14px 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px 18px;
+    color: var(--text-main);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.cd-trophy-banner-main {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    flex: 1 1 260px;
+}
+
+.cd-trophy-badge,
+.cd-trophy-emblem {
+    flex: 0 0 auto;
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    background: var(--accent-muted);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.5rem;
+}
+
+.cd-trophy-meta,
+.cd-trophy-copy {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.cd-trophy-eyebrow {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--accent);
+}
+
+.cd-trophy-banner h3,
+.cd-trophy-title,
+.cd-trophy-winner {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text-main);
+    line-height: 1.25;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cd-trophy-count {
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-muted);
+    border: 1px solid var(--accent-border);
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.cd-trophy-banner p,
+.cd-trophy-subtitle,
+.cd-trophy-commander {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.cd-trophy-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cd-trophy-btn {
+    min-height: 38px;
+}
+
+.cd-trophy-rematch-btn {
+    min-height: 38px;
+}
+
+[data-theme="light"] .cd-invite-modal {
+    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
+}
+
+[data-theme="light"] .cd-step-item.is-done {
+    background: rgba(16, 185, 129, 0.1);
+    border-color: rgba(16, 185, 129, 0.35);
+    color: #047857;
+}
+
+[data-theme="light"] .cd-trophy-banner {
+    background:
+        radial-gradient(circle at top right, rgba(184, 130, 28, 0.12), transparent 55%),
+        var(--bg-surface);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+/* ============================================================================
+   6. MOBILE & TABLE-SIDE UX POLISH (375px–768px)
+   ============================================================================ */
+
+@media (max-width: 768px) {
+    /* 6A. Zero Horizontal Overflow */
+    html,
+    body,
+    .cd-shell,
+    .cd-main,
+    .view-section {
+        overflow-x: clip !important;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    /* Collapse multi-column grids cleanly to 1-column on mobile */
+    #myPlaygroupsContainer,
+    .cd-kpi-grid,
+    .cd-kpi-grid.cd-kpi-grid-4,
+    .cd-play-hub-grid,
+    .cd-deck-hub-grid,
+    .cd-hub-duo-grid,
+    .cd-hub-tools-grid,
+    #dynamicDashboard,
+    .roster-grid,
+    .options-container,
+    .host-settings-grid,
+    .booster-control-grid,
+    .booster-layout-columns,
+    .draft-hub-grid {
+        grid-template-columns: 1fr !important;
+    }
+
+    /* 6B. Comfortable Table-Side Tap Targets (min 44px) */
+    .select-btn,
+    .btn-confirm,
+    .secondary-btn,
+    .btn-cancel,
+    .main-btn,
+    .add-btn,
+    .collection-action-btn-primary,
+    .start-draft-cta,
+    .booster-open-cta,
+    .copy-invite-btn,
+    .action-chip,
+    .nav-tab,
+    .draft-tab-btn,
+    .collection-source-tab-btn,
+    .quick-set-chip,
+    .booster-sort-btn,
+    .booster-filter-chip,
+    .carousel-nav-btn,
+    .mobile-nav-item {
+        min-height: 44px !important;
+    }
+
+    .mobile-bottom-nav {
+        padding-bottom: max(4px, env(safe-area-inset-bottom));
+    }
+
+    .mobile-nav-item {
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+    }
+
+    /* 6C. Sticky Compact Mobile Topbar */
+    .master-navbar#globalNavbar {
+        position: sticky !important;
+        top: 0 !important;
+        z-index: 900 !important;
+        padding: 0 12px !important;
+        gap: 8px !important;
+        height: 56px !important;
+        min-height: 56px !important;
+        flex-wrap: nowrap !important;
+    }
+
+    .master-navbar#globalNavbar .nav-left,
+    .master-navbar#globalNavbar .nav-center,
+    .master-navbar#globalNavbar .nav-right {
+        min-width: 0;
+        gap: 6px !important;
+        flex-wrap: nowrap !important;
+    }
+
+    .master-navbar#globalNavbar .cd-topbar-context,
+    .master-navbar#globalNavbar .cd-command-bar,
+    .master-navbar#globalNavbar .nav-search-kbd,
+    .master-navbar#globalNavbar .nav-room-label,
+    .master-navbar#globalNavbar .nav-btn-text,
+    .master-navbar#globalNavbar .cd-topbar-cta {
+        display: none !important;
+    }
+
+    .master-navbar#globalNavbar .nav-icon-btn {
+        min-width: 40px !important;
+        min-height: 40px !important;
+        padding: 0 8px !important;
+    }
+
+    .master-navbar#globalNavbar .nav-account-pill {
+        min-height: 38px !important;
+        max-width: 120px;
+        padding: 4px 10px !important;
+    }
+
+    .master-navbar#globalNavbar .nav-account-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* 6D. Commander Lobby & Dashboard on Phones */
+    .lobby-container,
+    .room-code-card,
+    .roster-card,
+    .host-settings,
+    .dashboard-header-card {
+        width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    .room-code-card {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
+        text-align: center !important;
+        padding: 18px 14px !important;
+        gap: 10px !important;
+    }
+
+    .room-code-card .room-code {
+        font-size: clamp(1.85rem, 9vw, 2.5rem) !important;
+        letter-spacing: 0.18em !important;
+    }
+
+    .room-code-card .copy-invite-btn {
+        width: 100% !important;
+        justify-content: center !important;
+    }
+
+    .cd-room-stepper-track,
+    .cd-stepper-track,
+    .cd-room-stepper:not(:has(.cd-room-stepper-track)):not(:has(.cd-stepper-track)) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    .cd-dash-ribbon,
+    .dashboard-action-ribbon {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        justify-content: flex-start !important;
+        gap: 8px !important;
+        padding: 4px 2px 8px !important;
+        scrollbar-width: none;
+    }
+
+    .cd-dash-ribbon::-webkit-scrollbar,
+    .dashboard-action-ribbon::-webkit-scrollbar {
+        display: none;
+    }
+
+    .cd-dash-ribbon > *,
+    .dashboard-action-ribbon > * {
+        flex: 0 0 auto !important;
+        white-space: nowrap !important;
+    }
+
+    .dashboard-header-card .dropdown-content {
+        right: 0 !important;
+        left: auto !important;
+        max-width: calc(100vw - 32px) !important;
+    }
+
+    #dynamicDashboard {
+        display: grid !important;
+        grid-template-columns: 1fr !important;
+        gap: 14px !important;
+        overflow-x: visible !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+
+    #dynamicDashboard > * {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    #view-dashboard .scroll-hint,
+    #view-player .scroll-hint {
+        display: none !important;
+    }
+
+    #view-lobby details,
+    #view-dashboard details,
+    .cd-advanced-settings,
+    .cd-card-tools-drawer,
+    .cd-host-tools-drawer,
+    .how-to-play-details {
+        width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    .cd-advanced-settings-summary,
+    .cd-card-tools-summary,
+    .cd-host-tools-summary,
+    .how-to-play-summary {
+        min-height: 44px;
+    }
+
+    .host-action-bar {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 10px !important;
+    }
+
+    .host-action-bar > button {
+        width: 100% !important;
+    }
+
+    .settings-grid,
+    .rank-inputs {
+        grid-template-columns: 1fr !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
+    }
+
+    .cd-trophy-banner {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 16px 14px;
+    }
+
+    .cd-trophy-actions {
+        width: 100%;
+    }
+
+    .cd-trophy-actions > button,
+    .cd-trophy-actions > a {
+        flex: 1 1 140px;
+    }
+
+    /* 6E. Booster Draft & Pack Cracker on Phones */
+    .draft-active-header {
+        position: sticky !important;
+        top: 56px !important;
+        z-index: 30 !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 8px !important;
+        padding: 10px 12px !important;
+        background: var(--bg-surface) !important;
+        border-bottom: 1px solid var(--border-strong) !important;
+    }
+
+    .draft-header-left,
+    .draft-header-right {
+        justify-content: space-between !important;
+        flex-wrap: wrap !important;
+        gap: 6px !important;
+    }
+
+    .draft-tab-switcher {
+        display: grid !important;
+        grid-template-columns: 1fr 1fr !important;
+        gap: 6px !important;
+        width: 100% !important;
+    }
+
+    .draft-arena-toolbar,
+    .booster-results-toolbar {
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 10px !important;
+    }
+
+    .booster-quick-sets,
+    .booster-sort-group,
+    .booster-filter-group {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        gap: 6px !important;
+        padding-bottom: 4px;
+        scrollbar-width: none;
+    }
+
+    .booster-quick-sets::-webkit-scrollbar,
+    .booster-sort-group::-webkit-scrollbar,
+    .booster-filter-group::-webkit-scrollbar {
+        display: none;
+    }
+
+    .booster-quick-sets > *,
+    .booster-sort-group > *,
+    .booster-filter-group > * {
+        flex: 0 0 auto !important;
+        white-space: nowrap !important;
+    }
+
+    /* 6F. Collection Hub & Deck Comparator on Phones */
+    .collection-hub-scope .nav-tabs {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        justify-content: flex-start !important;
+        scrollbar-width: none;
+    }
+
+    .collection-hub-scope .nav-tabs::-webkit-scrollbar {
+        display: none;
+    }
+
+    .collection-hub-scope .nav-tab {
+        flex: 0 0 auto !important;
+        white-space: nowrap !important;
+    }
+
+    .collection-breadcrumb-bar {
+        flex-wrap: wrap !important;
+        gap: 8px !important;
+    }
+
+    .collection-breadcrumb-bar .breadcrumb-title {
+        display: none !important;
+    }
+
+    .collection-hub-scope .table-wrapper,
+    .collection-hub-scope .table-container,
+    .collection-hub-scope .results-table-wrap,
+    .collection-hub-scope .comparison-table-wrap,
+    .collection-hub-scope .set-table-wrap {
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .collection-hub-scope .input-group,
+    .collection-source-tabs {
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 8px !important;
+    }
+
+    .collection-hub-scope .input-group > input,
+    .collection-hub-scope .input-group > button,
+    .collection-source-tabs > button {
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+
+    /* Full-width Responsive Modals */
+    .modal-content,
+    .war-room-modal,
+    .inspect-modal-content,
+    .cd-invite-modal {
+        max-width: calc(100vw - 24px) !important;
+        width: calc(100vw - 24px) !important;
+        max-height: 88dvh !important;
+        overflow-y: auto !important;
+        box-sizing: border-box !important;
+    }
+
+    /* Play Hub & Deck Hub headers */
+    .cd-hub-hero-head {
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        gap: 10px !important;
+    }
+
+    .cd-hub-join-bar {
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 10px !important;
+    }
+}
+
+@media (max-width: 480px) {
+    /* Extra-compact 375px–430px Table-Side Topbar */
+    .master-navbar#globalNavbar {
+        padding: 0 8px !important;
+        height: 52px !important;
+        min-height: 52px !important;
+    }
+
+    .master-navbar#globalNavbar .nav-brand-text {
+        font-size: 0.92rem !important;
+        max-width: 118px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .master-navbar#globalNavbar .cd-wubrg-pips {
+        gap: 2px !important;
+    }
+
+    .master-navbar#globalNavbar .nav-room-badge {
+        padding: 4px 8px !important;
+        font-size: 0.76rem !important;
+    }
+
+    .master-navbar#globalNavbar .nav-account-pill {
+        max-width: 96px;
+        padding: 4px 8px !important;
+        font-size: 0.78rem !important;
+    }
+
+    /* 2-Column Booster Draft & Pack Cracker Card Grid */
+    .draft-pack-grid,
+    .winston-pack-grid,
+    .booster-cards-grid,
+    .draft-pool-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+    }
+
+    .draft-active-header {
+        top: 52px !important;
+        padding: 8px 10px !important;
+    }
+
+    .draft-header-right .preview-toggle-btn {
+        display: none !important;
+    }
+
+    .draft-card-item,
+    .booster-card-tile {
+        border-radius: 8px !important;
+    }
+
+    .draft-card-footer,
+    .booster-card-overlay {
+        padding: 6px 7px !important;
+        gap: 3px !important;
+    }
+
+    .draft-card-name {
+        font-size: 0.76rem !important;
+        line-height: 1.25 !important;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+
+    .draft-card-price,
+    .draft-card-signals {
+        font-size: 0.72rem !important;
+        line-height: 1.2 !important;
+    }
+
+    /* Tighter phone gutters & stacked action rows */
+    .cd-workspace-grid,
+    .cd-hub-shell,
+    .lobby-view-wrapper,
+    .dashboard-wrapper,
+    .player-view-wrapper,
+    .booster-sim-wrapper,
+    #boosterDraftRoot,
+    .collection-view-wrapper {
+        padding-left: 10px !important;
+        padding-right: 10px !important;
+    }
+
+    .cd-panel,
+    .collection-hub-scope .card,
+    .booster-control-card {
+        padding: 14px 12px !important;
+    }
+
+    .cd-step-item {
+        padding: 7px 8px;
+        font-size: 0.75rem;
+    }
+
+    .cd-invite-modal {
+        padding: 20px 16px 16px;
+    }
+
+    .cd-invite-modal-actions {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    .cd-invite-modal-actions > button {
+        width: 100% !important;
+        flex: 0 0 auto !important;
+    }
+
+    .cd-trophy-actions {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .cd-trophy-actions > button,
+    .cd-trophy-actions > a {
+        width: 100% !important;
+        flex: 0 0 auto !important;
+    }
+
+    #activeCollectionCard > div {
+        flex-direction: column !important;
+        align-items: stretch !important;
+    }
+
+    #activeCollectionCard [style*="min-width: 260px"] {
+        min-width: 0 !important;
+    }
+}

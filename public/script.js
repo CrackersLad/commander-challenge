@@ -1,23 +1,23 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.16';
-import { fetchDeckPriceLocal } from './deck-parser.js?v=12.16';
-import { getArchives } from './data-service.js?v=12.16';
-import { initDeckActionsModule } from './deck-actions.js?v=12.16';
-import { initRoomActionsModule } from './room-actions.js?v=12.16';
-import { initPlayerViewModule } from './player-view.js?v=12.16';
-import { initAdminModule } from './admin.js?v=12.16';
-import { initCalendarModule } from './calendar.js?v=12.16';
-import { initAuthModule } from './auth.js?v=12.16';
-import { initHubModule } from './hub.js?v=12.16';
-import { initProfileModule } from './profile.js?v=12.16';
-import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.16';
-import { initWarRoom, openWarRoom } from './war-room.js?v=12.16';
-import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.16';
-import { initBoosterDraftModule } from './booster-draft.js?v=12.16';
-import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.16';
+import { db, auth, functions } from './firebase-setup.js?v=12.17';
+import { fetchDeckPriceLocal } from './deck-parser.js?v=12.17';
+import { getArchives } from './data-service.js?v=12.17';
+import { initDeckActionsModule } from './deck-actions.js?v=12.17';
+import { initRoomActionsModule } from './room-actions.js?v=12.17';
+import { initPlayerViewModule } from './player-view.js?v=12.17';
+import { initAdminModule } from './admin.js?v=12.17';
+import { initCalendarModule } from './calendar.js?v=12.17';
+import { initAuthModule } from './auth.js?v=12.17';
+import { initHubModule } from './hub.js?v=12.17';
+import { initProfileModule } from './profile.js?v=12.17';
+import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.17';
+import { initWarRoom, openWarRoom } from './war-room.js?v=12.17';
+import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.17';
+import { initBoosterDraftModule } from './booster-draft.js?v=12.17';
+import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.17';
 import { ref, set, get, onValue, update, remove, increment, runTransaction, onDisconnect } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 import { signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
-import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.16';
+import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.17';
 
 window.openCardInspector = openCardInspector;
 
@@ -1126,10 +1126,163 @@ window.openEmbedInNewTab = () => {
     if (modal) modal.style.display = 'none';
 };
 
+const dismissedInviteCodes = new Set();
+
+function extractInviteRoomCode() {
+    const params = new URLSearchParams(window.location.search);
+    const queryRoom = (params.get('room') || '').trim();
+    if (/^[A-Za-z0-9]{4}$/.test(queryRoom)) {
+        return queryRoom.toUpperCase();
+    }
+    const hash = (window.location.hash || '').trim();
+    const hashMatch = hash.match(/^#room-([A-Za-z0-9]{4})$/i);
+    if (hashMatch) {
+        return hashMatch[1].toUpperCase();
+    }
+    return null;
+}
+
+function isActivelyViewingRoom(roomCode) {
+    if (!roomCode || !currentRoom || currentRoom.toUpperCase() !== roomCode.toUpperCase()) return false;
+    const activeView = document.querySelector('.view-section.active');
+    if (!activeView) return false;
+    return activeView.id === 'view-lobby' || activeView.id === 'view-dashboard' || activeView.id === 'view-player';
+}
+
+function closeInviteWelcomeModal() {
+    const existing = document.getElementById('cdInviteWelcomeModal');
+    if (existing) existing.remove();
+}
+
+function openInviteWelcomeModal(roomCode) {
+    const normalizedCode = String(roomCode || '').trim().toUpperCase();
+    if (!/^[A-Za-z0-9]{4}$/.test(normalizedCode)) return;
+
+    const codeInput = document.getElementById('roomCodeInput');
+    if (codeInput) codeInput.value = normalizedCode;
+
+    if (dismissedInviteCodes.has(normalizedCode)) return;
+    if (isActivelyViewingRoom(normalizedCode)) return;
+
+    const existing = document.getElementById('cdInviteWelcomeModal');
+    if (existing && existing.dataset.roomCode === normalizedCode) return;
+    if (existing) existing.remove();
+
+    const prefillName = (
+        currentPlayerName ||
+        auth.currentUser?.displayName ||
+        document.getElementById('playerNameInput')?.value ||
+        ''
+    ).trim();
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'cdInviteWelcomeModal';
+    backdrop.className = 'cd-invite-modal-backdrop';
+    backdrop.dataset.roomCode = normalizedCode;
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-labelledby', 'cdInviteModalTitle');
+
+    backdrop.innerHTML = `
+        <div class="cd-invite-modal">
+            <div class="cd-invite-badge">POD INVITE</div>
+            <h2 id="cdInviteModalTitle" class="cd-invite-title">You've been invited to Pod ${escapeHtml(normalizedCode)}!</h2>
+            <p class="cd-invite-subtitle">Enter your display name below to jump straight into the table.</p>
+            <div class="cd-invite-field">
+                <label for="cdInviteNameInput" class="cd-invite-label">Display Name</label>
+                <input
+                    type="text"
+                    id="cdInviteNameInput"
+                    class="cd-invite-input"
+                    maxlength="15"
+                    placeholder="Your player name"
+                    value="${escapeHtml(prefillName)}"
+                    autocomplete="nickname"
+                />
+            </div>
+            <div class="cd-invite-actions">
+                <button type="button" id="cdInviteJoinBtn" class="select-btn cd-invite-join-btn">⚔️ Join Pod Now</button>
+                <button type="button" id="cdInviteCancelBtn" class="secondary-btn cd-invite-cancel-btn">Cancel</button>
+            </div>
+        </div>
+    `;
+
+    const dismiss = () => {
+        playSound('sfx-click');
+        dismissedInviteCodes.add(normalizedCode);
+        backdrop.remove();
+        const rcInput = document.getElementById('roomCodeInput');
+        if (rcInput) rcInput.value = normalizedCode;
+        const pnInput = document.getElementById('playerNameInput');
+        if (pnInput) {
+            pnInput.focus();
+            if (typeof pnInput.scrollIntoView === 'function') {
+                pnInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+    };
+
+    const submitJoin = () => {
+        const modalNameInput = backdrop.querySelector('#cdInviteNameInput');
+        const enteredName = (modalNameInput?.value || '').trim();
+        if (!enteredName) {
+            showToast("Enter your display name to join the pod.", true);
+            modalNameInput?.focus();
+            return;
+        }
+        const pnInput = document.getElementById('playerNameInput');
+        const rcInput = document.getElementById('roomCodeInput');
+        if (pnInput) pnInput.value = enteredName;
+        if (rcInput) rcInput.value = normalizedCode;
+        backdrop.remove();
+        const joinButton = document.getElementById('joinBtn');
+        if (joinButton) joinButton.click();
+    };
+
+    backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) dismiss();
+    });
+    backdrop.querySelector('#cdInviteCancelBtn')?.addEventListener('click', dismiss);
+    backdrop.querySelector('#cdInviteJoinBtn')?.addEventListener('click', submitJoin);
+    backdrop.querySelector('#cdInviteNameInput')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            submitJoin();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            dismiss();
+        }
+    });
+
+    document.body.appendChild(backdrop);
+    setTimeout(() => {
+        const nameEl = backdrop.querySelector('#cdInviteNameInput');
+        if (nameEl) {
+            nameEl.focus();
+            if (nameEl.value) nameEl.select();
+        }
+    }, 30);
+}
+window.openInviteWelcomeModal = openInviteWelcomeModal;
+
 function handleRouteFromUrl(push = false) {
     const hash = window.location.hash || '';
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
+    const inviteCode = extractInviteRoomCode();
+
+    if (inviteCode) {
+        const codeInput = document.getElementById('roomCodeInput');
+        if (codeInput) codeInput.value = inviteCode;
+        if (!isActivelyViewingRoom(inviteCode)) {
+            switchView('view-landing', push);
+            openInviteWelcomeModal(inviteCode);
+        }
+        return;
+    }
+
+    closeInviteWelcomeModal();
+
     if (hash.startsWith('#draft-') || hash === '#view-booster-draft' || hash === '#booster-draft') {
         switchView('view-booster-draft', push);
     } else if (hash === '#view-booster-simulator' || hash === '#booster-simulator') {
@@ -1148,8 +1301,6 @@ function handleRouteFromUrl(push = false) {
         } else if (hash.startsWith('#collection') && typeof window.switchTab === 'function') {
             window.switchTab('collection', true);
         }
-    } else if (params.get('room')) {
-        // Room parameter handled elsewhere by room joining logic
     } else {
         // Default clean state is landing view
         switchView('view-landing', push);
@@ -1744,6 +1895,175 @@ function applyLobbyHostUI() {
     }
 }
 
+function computeRoomStepProgress(roomData) {
+    const status = roomData?.settings?.status || 'waiting';
+    const players = roomData?.players || {};
+    const currentUid = auth.currentUser?.uid || null;
+    const me = players[currentPlayerId]
+        || Object.values(players).find(p => p && currentUid && p.uid === currentUid)
+        || null;
+    const playerList = Object.values(players).filter(Boolean);
+
+    const hasPicked = Boolean(me && (me.selected || me.blindLocked));
+    const hasDeck = Boolean(me && me.deck);
+    const myDeckReady = Boolean(me && me.deck && me.isLegal === true);
+    const allPicked = playerList.length > 0 && playerList.every(p => p.selected || p.blindLocked);
+    const allDecksReady = playerList.length > 0 && playerList.every(p => p.deck && p.isLegal === true);
+
+    let activeStep = 1;
+    let nextActionHint = 'Waiting for host to start the draft';
+
+    if (status === 'waiting') {
+        activeStep = 1;
+        nextActionHint = isHost
+            ? 'Configure pod rules below and click Start Draft to begin'
+            : 'Waiting for host to start the draft';
+    } else if (!hasPicked) {
+        activeStep = 1;
+        nextActionHint = 'Click your card below to roll or pick your commander';
+    } else if (!allPicked) {
+        activeStep = 2;
+        nextActionHint = hasDeck
+            ? 'Commander & deck locked — waiting for the rest of the pod'
+            : 'Commander locked! Waiting for pod picks — you can submit your decklist now';
+    } else if (!hasDeck) {
+        activeStep = 3;
+        nextActionHint = 'Submit your decklist URL to lock in';
+    } else if (!myDeckReady) {
+        activeStep = 3;
+        nextActionHint = 'Decklist needs attention — check legality & pod budget';
+    } else if (!allDecksReady) {
+        activeStep = 4;
+        nextActionHint = 'Your deck is ready — waiting on remaining pod decks, or play & crown winner!';
+    } else {
+        activeStep = 4;
+        nextActionHint = 'Pod ready — play your game and crown the winner!';
+    }
+
+    return { activeStep, nextActionHint };
+}
+
+function renderRoomStepper(containerEl, roomData) {
+    if (!containerEl) return;
+
+    // Ensure only one #cdRoomStepper exists in the DOM at a time
+    const existingElsewhere = document.getElementById('cdRoomStepper');
+    if (existingElsewhere && !containerEl.contains(existingElsewhere)) {
+        existingElsewhere.remove();
+    }
+
+    let stepperEl = containerEl.querySelector('#cdRoomStepper');
+    if (!stepperEl) {
+        stepperEl = document.createElement('div');
+        stepperEl.id = 'cdRoomStepper';
+        stepperEl.className = 'cd-room-stepper';
+        stepperEl.setAttribute('aria-label', 'Commander Challenge Progress');
+        containerEl.insertBefore(stepperEl, containerEl.firstChild);
+    }
+
+    const { activeStep, nextActionHint } = computeRoomStepProgress(roomData);
+    const steps = [
+        { num: 1, label: '1. Pick / Roll Commander' },
+        { num: 2, label: '2. Lock In' },
+        { num: 3, label: '3. Submit Deck' },
+        { num: 4, label: '4. Play & Crown Winner' }
+    ];
+
+    const stepsHtml = steps.map(step => {
+        const stateClass = step.num < activeStep
+            ? 'is-completed'
+            : (step.num === activeStep ? 'is-active' : 'is-upcoming');
+        const indicator = step.num < activeStep ? '✓' : String(step.num);
+        return `
+            <div class="cd-stepper-step ${stateClass}" data-step="${step.num}">
+                <span class="cd-stepper-dot" aria-hidden="true">${indicator}</span>
+                <span class="cd-stepper-label">${escapeHtml(step.label)}</span>
+            </div>
+        `;
+    }).join('');
+
+    stepperEl.innerHTML = `
+        <div class="cd-stepper-track">${stepsHtml}</div>
+        <div class="cd-stepper-hint">
+            <span class="cd-stepper-hint-badge">NEXT</span>
+            <span class="cd-stepper-hint-text">${escapeHtml(nextActionHint)}</span>
+        </div>
+    `;
+}
+
+function renderLobbyTrophyBanner(containerEl, roomData) {
+    if (!containerEl) return;
+    const history = roomData?.history;
+    const existing = document.getElementById('cdLastWinnerBanner');
+
+    if (!history || typeof history !== 'object') {
+        if (existing) existing.remove();
+        return;
+    }
+
+    const entries = Object.entries(history)
+        .filter(([, h]) => h && typeof h === 'object' && (h.winnerName || h.winnerId))
+        .map(([key, h]) => ({ id: key, ...h, sortTime: Number(h.date) || Number(key) || 0 }))
+        .sort((a, b) => b.sortTime - a.sortTime);
+
+    if (entries.length === 0) {
+        if (existing) existing.remove();
+        return;
+    }
+
+    const latest = entries[0];
+    const trophyCount = entries.filter(e => e.winnerId && e.winnerId === latest.winnerId).length || 1;
+    const trophyIcons = '🏆'.repeat(Math.min(trophyCount, 5)) + (trophyCount > 5 ? ` ×${trophyCount}` : '');
+    const dateLabel = latest.date
+        ? new Date(latest.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+        : '';
+
+    let banner = containerEl.querySelector('#cdLastWinnerBanner');
+    if (!banner) {
+        banner = document.createElement('section');
+        banner.id = 'cdLastWinnerBanner';
+        banner.className = 'cd-trophy-banner';
+        const stepper = containerEl.querySelector('#cdRoomStepper');
+        if (stepper && stepper.nextSibling) {
+            containerEl.insertBefore(banner, stepper.nextSibling);
+        } else if (stepper) {
+            containerEl.appendChild(banner);
+        } else {
+            containerEl.insertBefore(banner, containerEl.firstChild);
+        }
+
+        delegateEvent(banner, 'click', 'button[data-action]', (_event, btn) => {
+            const action = btn.dataset.action;
+            if (action === 'copy-winner-discord' && typeof window.copyLatestWinnerDiscord === 'function') {
+                window.copyLatestWinnerDiscord();
+            } else if (action === 'download-trophy-png' && typeof window.downloadTrophyCardPng === 'function') {
+                window.downloadTrophyCardPng();
+            } else if (action === 'start-pod-rematch' && typeof window.startPodRematch === 'function') {
+                window.startPodRematch();
+            }
+        });
+    }
+
+    banner.innerHTML = `
+        <div class="cd-trophy-banner-main">
+            <div class="cd-trophy-emblem" aria-hidden="true">${trophyIcons}</div>
+            <div class="cd-trophy-copy">
+                <div class="cd-trophy-eyebrow">LATEST CHAMPION • SEASON TROPHY${dateLabel ? ` • ${escapeHtml(dateLabel)}` : ''}</div>
+                <div class="cd-trophy-winner">
+                    <strong>${escapeHtml(latest.winnerName || 'Champion')}</strong>
+                    <span class="cd-trophy-count">${trophyCount} ${trophyCount === 1 ? 'Trophy' : 'Trophies'}</span>
+                </div>
+                <div class="cd-trophy-commander">Winning Commander: <span>${escapeHtml(latest.commander || 'Unknown Commander')}</span></div>
+            </div>
+        </div>
+        <div class="cd-trophy-actions">
+            <button type="button" class="secondary-btn cd-trophy-btn" data-action="copy-winner-discord">📋 Copy Discord Summary</button>
+            <button type="button" class="secondary-btn cd-trophy-btn" data-action="download-trophy-png">🖼️ Download Trophy PNG</button>
+            ${isHost ? `<button type="button" class="select-btn cd-trophy-btn cd-trophy-rematch-btn" data-action="start-pod-rematch">🔄 Rematch with Same Pod</button>` : ''}
+        </div>
+    `;
+}
+
 function initLobby() {
     window.establishPresence();
     switchView('view-lobby');
@@ -1785,6 +2105,10 @@ function initLobby() {
             initDashboard();
             return;
         }
+
+        const lobbyContainer = document.querySelector('#view-lobby .lobby-container');
+        renderRoomStepper(lobbyContainer, data);
+        renderLobbyTrophyBanner(lobbyContainer, data);
 
         const players = data.players || {};
         const playersList = document.getElementById('lobbyPlayerList');
@@ -2193,6 +2517,9 @@ function initDashboard() {
         } else if (existingBtn) { existingBtn.remove(); }
 
         const players = data.players || {};
+
+        const dashHeaderCard = document.querySelector('#view-dashboard .dashboard-header-card');
+        renderRoomStepper(dashHeaderCard, data);
 
         const cTime = getRoomCreationTime(data);
         const timeEl = document.getElementById('dashCreatedTime');
@@ -2629,12 +2956,11 @@ function initDashboard() {
     });
 }
 
-const urlParams = new URLSearchParams(window.location.search);
-const roomParam = urlParams.get('room');
-if (roomParam && !currentRoom) {
+const bootInviteCode = extractInviteRoomCode();
+if (bootInviteCode) {
     const codeInput = document.getElementById('roomCodeInput');
     if (codeInput) {
-        codeInput.value = roomParam.toUpperCase();
+        codeInput.value = bootInviteCode;
     }
 }
 
@@ -2729,8 +3055,8 @@ window.isExplicitSignOut = false;
 initAdminModule(utils);
 initHubModule(utils, state, { initDashboard, initLobby });
 initCalendarModule(utils, state);
-import('./deck-builder-view.js?v=12.16').then(module => module.initDeckBuilderModule(utils, state));
-import('./command-center-extras.js?v=12.16').then(module => module.initCommandCenterExtras(utils, state));
+import('./deck-builder-view.js?v=12.17').then(module => module.initDeckBuilderModule(utils, state));
+import('./command-center-extras.js?v=12.17').then(module => module.initCommandCenterExtras(utils, state));
 initAuthModule(utils, state);
 initProfileModule(utils, state);
 initDeckActionsModule(utils, state);

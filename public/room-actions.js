@@ -1,8 +1,8 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.16';
+import { db, auth, functions } from './firebase-setup.js?v=12.17';
 import { ref, get, remove } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
-import { fetchDeckFromAPI } from './deck-parser.js?v=12.16';
-import { escapeHtml, getAuthHeaders, getGeminiApiKey, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.16';
+import { fetchDeckFromAPI } from './deck-parser.js?v=12.17';
+import { escapeHtml, getAuthHeaders, getGeminiApiKey, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.17';
 
 export function initRoomActionsModule(utils, state) {
     const { playSound, showToast, showConfirm, sanitizeHTML, switchView, getRoomCreationTime, clearSession } = utils;
@@ -85,48 +85,426 @@ export function initRoomActionsModule(utils, state) {
         });
     };
 
+    function getWinCounts(historyObj = {}) {
+        const counts = {};
+        if (!historyObj || typeof historyObj !== 'object') return counts;
+        Object.values(historyObj).forEach(h => {
+            if (h && h.winnerId) counts[h.winnerId] = (counts[h.winnerId] || 0) + 1;
+        });
+        return counts;
+    }
+
+    function getLatestHistoryEntry(historyObj = {}) {
+        if (!historyObj || typeof historyObj !== 'object') return null;
+        const entries = Object.entries(historyObj)
+            .filter(([, h]) => h && typeof h === 'object' && (h.winnerName || h.winnerId))
+            .map(([key, h]) => ({
+                id: key,
+                ...h,
+                sortTime: Number(h.date) || Number(key) || 0
+            }))
+            .sort((a, b) => b.sortTime - a.sortTime);
+        return entries.length > 0 ? entries[0] : null;
+    }
+
+    function formatRulesLine(settings = {}) {
+        const curr = settings.currency === 'usd' ? '$' : '€';
+        const formatMap = {
+            independent: 'Independent Roll',
+            async_draft: 'Async Booster Draft',
+            snake_draft: 'Snake Draft',
+            burn_draft: 'Blind Elimination Draft'
+        };
+        const fmt = formatMap[settings.draftFormat] || 'Commander Challenge';
+        const deckLimit = Number(settings.deckBudget) > 0 ? `${curr}${settings.deckBudget} Deck Limit` : 'No Deck Budget Limit';
+        const cmdrLimit = Number(settings.budget) > 0 ? `${curr}${settings.budget} Cmdr Limit` : 'Any Cmdr Price';
+        const bracket = Number(settings.maxBracket) > 0 ? `Max Bracket ${settings.maxBracket}` : null;
+        const blind = settings.blindDraft ? 'Blind Draft 🙈' : null;
+        return [fmt, deckLimit, cmdrLimit, bracket, blind].filter(Boolean).join(' • ');
+    }
+
     window.copyMatchSummary = async () => {
         playSound('sfx-click');
+        if (!state.currentRoom) return showToast("No active pod to copy.", true);
         const snap = await get(ref(db, `rooms/${state.currentRoom}`));
         const data = snap.val();
         if (!data || !data.players) return showToast("No data to copy.", true);
 
-        let text = `⚔️ **Commander Draft Challenge** (Room: ${state.currentRoom}) ⚔️\n`;
-        const cTime = getRoomCreationTime(data);
-        if (cTime) text += `*Created: ${new Date(cTime).toLocaleString()}*\n`;
-        text += `*Generated on: ${new Date().toLocaleString()}*\n\n`;
-        
-        const players = data.players;
+        const roomCode = String(state.currentRoom).toUpperCase();
+        const inviteUrl = `https://edhchallenge.com/?room=${encodeURIComponent(roomCode)}`;
+        const settings = data.settings || {};
+        const players = data.players || {};
         const history = data.history || {};
-        const winCounts = {};
-        Object.values(history).forEach(h => { if (h.winnerId) winCounts[h.winnerId] = (winCounts[h.winnerId] || 0) + 1; });
+        const winCounts = getWinCounts(history);
+        const latestWin = getLatestHistoryEntry(history);
 
-        const sortedIds = Object.keys(players).sort((a,b) => { if(players[a].isHost) return -1; if(players[b].isHost) return 1; return (players[a].name || "").localeCompare(players[b].name || ""); });
-        const isBlind = data.settings?.blindDraft === true;
-        const isRevealed = data.settings?.revealed === true;
+        let text = `⚔️ **Commander Challenge — Pod \`${roomCode}\`** ⚔️\n`;
+        text += `🔗 **Invite Link:** ${inviteUrl}\n`;
+        text += `📜 **Rules:** ${formatRulesLine(settings)}\n`;
+        const cTime = getRoomCreationTime(data);
+        if (cTime) text += `🕒 *Pod Opened: ${new Date(cTime).toLocaleDateString()}*\n`;
+
+        if (latestWin) {
+            const winTrophies = winCounts[latestWin.winnerId] || 1;
+            const trophyIcons = '🏆'.repeat(Math.min(winTrophies, 5)) + (winTrophies > 5 ? ` x${winTrophies}` : '');
+            const winDate = latestWin.date ? new Date(latestWin.date).toLocaleDateString() : '';
+            text += `\n🏆 **Latest Champion:** **${latestWin.winnerName || 'Champion'}** — *${latestWin.commander || 'Unknown Commander'}* ${trophyIcons}${winDate ? ` (${winDate})` : ''}\n`;
+        }
+
+        text += `\n**Pod Roster (${Object.keys(players).length} Players):**\n`;
+
+        const sortedIds = Object.keys(players).sort((a, b) => {
+            if (players[a].isHost) return -1;
+            if (players[b].isHost) return 1;
+            return (players[a].name || "").localeCompare(players[b].name || "");
+        });
+        const isBlind = settings.blindDraft === true;
+        const isRevealed = settings.revealed === true;
         const allLocked = isRevealed || Object.values(players).every(p => p.selected);
+        const curr = settings.currency === 'usd' ? '$' : '€';
 
         sortedIds.forEach(id => {
             const p = players[id];
             const hideInfo = isBlind && !allLocked && id !== state.currentPlayerId;
-            let roleIcon = p.isHost ? '👑' : '👤';
-            let trophyIcon = winCounts[id] ? ` ${'🏆'.repeat(winCounts[id])}` : '';
-            let nameLabel = `${roleIcon}${trophyIcon} **${p.name}**`;
+            const roleIcon = p.isHost ? '👑' : '👤';
+            const count = winCounts[id] || 0;
+            const trophyIcon = count ? ` ${'🏆'.repeat(Math.min(count, 5))}${count > 5 ? `×${count}` : ''}` : '';
+            const nameLabel = `${roleIcon} **${p.name || 'Player'}**${trophyIcon}`;
 
             if (p.selected) {
-                let curr = data.settings?.currency === 'usd' ? '$' : '€';
-                let priceText = p.lockedDeckPrice !== undefined ? ` (🔒 ${curr}${p.lockedDeckPrice.toFixed(2)})` : (p.deckPrice ? ` (${curr}${p.deckPrice.toFixed(2)})` : '');
-                let saltText = p.deckSalt !== undefined ? ` [☣️ Salt: ${Number(p.deckSalt).toFixed(1)}]` : '';
-                let legalText = p.deck ? (p.isLegal ? ' [✅ Legal]' : ' [⚠️ Illegal]') : '';
+                const priceNum = p.lockedDeckPrice !== undefined ? Number(p.lockedDeckPrice) : (p.deckPrice ? Number(p.deckPrice) : null);
+                const priceText = priceNum !== null && Number.isFinite(priceNum)
+                    ? (p.lockedDeckPrice !== undefined ? ` (🔒 ${curr}${priceNum.toFixed(2)})` : ` (${curr}${priceNum.toFixed(2)})`)
+                    : '';
+                const saltText = p.deckSalt !== undefined ? ` • ☣️ Salt ${Number(p.deckSalt).toFixed(1)}` : '';
+                const legalText = p.deck ? (p.isLegal ? ' • ✅ Legal' : ' • ⚠️ Illegal') : '';
 
-                if (hideInfo) text += `${nameLabel}: ??? (Mysterious Commander)${priceText}${saltText}${legalText}\n   🔗 (Link hidden in Blind Draft)\n\n`;
-                else text += `${nameLabel}: ${p.selected}${priceText}${saltText}${legalText}\n   🔗 ${p.deck || 'No Link'}\n\n`;
+                if (hideInfo) {
+                    text += `• ${nameLabel}: *??? (Blind Draft)*${priceText}${saltText}${legalText}\n`;
+                } else {
+                    text += `• ${nameLabel}: **${p.selected}**${priceText}${saltText}${legalText}\n`;
+                    if (p.deck) text += `  🔗 <${p.deck}>\n`;
+                }
             } else if (p.blindLocked) {
-                text += `${nameLabel}: 🔒 Locked (Blind Draft)\n\n`;
-            } else text += `${nameLabel}: Drafting...\n\n`;
+                text += `• ${nameLabel}: 🔒 *Locked (Blind Draft)*\n`;
+            } else {
+                text += `• ${nameLabel}: *Drafting...*\n`;
+            }
         });
 
-        navigator.clipboard.writeText(text).then(() => showToast("Match Summary copied!", false, 3000, true)).catch(() => showToast("Failed to copy.", true));
+        navigator.clipboard.writeText(text)
+            .then(() => showToast("📋 Discord Match Summary copied!", false, 3000, true))
+            .catch(() => showToast("Failed to copy.", true));
+    };
+
+    window.copyLatestWinnerDiscord = async () => {
+        playSound('sfx-click');
+        if (!state.currentRoom) return showToast("No active pod found.", true);
+        try {
+            const snap = await get(ref(db, `rooms/${state.currentRoom}`));
+            const data = snap.val();
+            const latest = getLatestHistoryEntry(data?.history);
+            if (!latest) return showToast("No winner recorded in this pod yet.", true);
+
+            const roomCode = String(state.currentRoom).toUpperCase();
+            const inviteUrl = `https://edhchallenge.com/?room=${encodeURIComponent(roomCode)}`;
+            const winCounts = getWinCounts(data?.history);
+            const trophies = winCounts[latest.winnerId] || 1;
+            const trophyIcons = '🏆'.repeat(Math.min(trophies, 5)) + (trophies > 5 ? ` ×${trophies}` : '');
+            const dateStr = latest.date ? new Date(latest.date).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : new Date().toLocaleDateString();
+            const curr = data?.settings?.currency === 'usd' ? '$' : '€';
+
+            let md = `🏆 **COMMANDER CHALLENGE CHAMPION — POD \`${roomCode}\`** 🏆\n\n`;
+            md += `👑 **Champion:** **${latest.winnerName || 'Champion'}** (${trophyIcons} • ${trophies} ${trophies === 1 ? 'Trophy' : 'Trophies'})\n`;
+            md += `🃏 **Winning Commander:** **${latest.commander || 'Unknown Commander'}**\n`;
+            if (latest.deck) md += `🔗 **Winning Deck:** <${latest.deck}>\n`;
+            md += `📅 **Date:** ${dateStr}\n`;
+            if (data?.settings) md += `📜 **Pod Rules:** ${formatRulesLine(data.settings)}\n`;
+
+            const participants = latest.participants && typeof latest.participants === 'object'
+                ? Object.entries(latest.participants)
+                : [];
+            if (participants.length > 0) {
+                md += `\n⚔️ **Pod Roster:**\n`;
+                participants.forEach(([pid, p]) => {
+                    const isChamp = pid === latest.winnerId;
+                    const priceStr = Number(p.price) > 0 ? ` (${curr}${Number(p.price).toFixed(2)})` : '';
+                    md += `${isChamp ? '👑' : '•'} **${p.name || 'Player'}** — ${p.commander || 'Unknown'}${priceStr}\n`;
+                });
+            } else if (data?.players) {
+                md += `\n⚔️ **Pod Roster:**\n`;
+                Object.values(data.players).forEach(p => {
+                    md += `• **${p.name || 'Player'}**\n`;
+                });
+            }
+
+            md += `\n🔄 **Join / Rematch Pod:** ${inviteUrl}`;
+
+            await navigator.clipboard.writeText(md);
+            showToast("🏆 Discord Trophy Summary copied!", false, 3200, true);
+        } catch (err) {
+            console.error('copyLatestWinnerDiscord failed:', err);
+            showToast("Failed to copy Discord summary.", true);
+        }
+    };
+
+    window.downloadTrophyCardPng = async () => {
+        playSound('sfx-click');
+        if (!state.currentRoom) return showToast("No active pod found.", true);
+        try {
+            const snap = await get(ref(db, `rooms/${state.currentRoom}`));
+            const data = snap.val();
+            const latest = getLatestHistoryEntry(data?.history);
+            if (!latest) return showToast("No winner recorded in this pod yet.", true);
+
+            const roomCode = String(state.currentRoom).toUpperCase();
+            const winCounts = getWinCounts(data?.history);
+            const trophies = winCounts[latest.winnerId] || 1;
+            const dateStr = latest.date
+                ? new Date(latest.date).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+                : new Date().toLocaleDateString();
+
+            const W = 1200;
+            const H = 630;
+            const canvas = document.createElement('canvas');
+            canvas.width = W;
+            canvas.height = H;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return showToast("Canvas export unavailable in this browser.", true);
+
+            // Background obsidian radial gradient
+            const bgGrad = ctx.createRadialGradient(W / 2, 160, 40, W / 2, H / 2, 760);
+            bgGrad.addColorStop(0, '#1e2433');
+            bgGrad.addColorStop(0.55, '#10141f');
+            bgGrad.addColorStop(1, '#080a10');
+            ctx.fillStyle = bgGrad;
+            ctx.fillRect(0, 0, W, H);
+
+            // Subtle gold ambient glow behind trophy/champion
+            const glowGrad = ctx.createRadialGradient(W / 2, 185, 10, W / 2, 185, 340);
+            glowGrad.addColorStop(0, 'rgba(212, 175, 55, 0.22)');
+            glowGrad.addColorStop(1, 'rgba(212, 175, 55, 0)');
+            ctx.fillStyle = glowGrad;
+            ctx.fillRect(0, 0, W, H);
+
+            // Outer & inner gold border frame
+            ctx.strokeStyle = 'rgba(212, 175, 55, 0.65)';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(24, 24, W - 48, H - 48);
+
+            ctx.strokeStyle = 'rgba(212, 175, 55, 0.25)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(36, 36, W - 72, H - 72);
+
+            // Corner gold accents
+            const drawCorner = (x, y, dx, dy) => {
+                ctx.strokeStyle = '#f3d078';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.moveTo(x, y + dy * 28);
+                ctx.lineTo(x, y);
+                ctx.lineTo(x + dx * 28, y);
+                ctx.stroke();
+            };
+            drawCorner(24, 24, 1, 1);
+            drawCorner(W - 24, 24, -1, 1);
+            drawCorner(24, H - 24, 1, -1);
+            drawCorner(W - 24, H - 24, -1, -1);
+
+            // Header bar: Pod badge + Date
+            ctx.fillStyle = '#d4af37';
+            ctx.font = '700 18px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText(`COMMANDER CHALLENGE  •  POD ${roomCode}`, 64, 78);
+
+            ctx.fillStyle = '#9aa4b8';
+            ctx.font = '600 18px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+            ctx.textAlign = 'right';
+            ctx.fillText(dateStr.toUpperCase(), W - 64, 78);
+
+            // Trophy row
+            const trophyIcons = '🏆'.repeat(Math.min(trophies, 5)) + (trophies > 5 ? ` ×${trophies}` : '');
+            ctx.textAlign = 'center';
+            ctx.font = '48px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+            ctx.fillText(trophyIcons, W / 2, 152);
+
+            // Eyebrow label
+            ctx.fillStyle = '#e5c158';
+            ctx.font = '700 17px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+            ctx.fillText(
+                trophies > 1 ? `REIGNING POD CHAMPION  •  ${trophies} TROPHIES` : 'POD CHAMPION',
+                W / 2,
+                194
+            );
+
+            // Champion Name (auto-scale to fit)
+            const champName = String(latest.winnerName || 'Champion');
+            let nameSize = 68;
+            ctx.font = `800 ${nameSize}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+            while (ctx.measureText(champName).width > W - 180 && nameSize > 34) {
+                nameSize -= 4;
+                ctx.font = `800 ${nameSize}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+            }
+            const nameGrad = ctx.createLinearGradient(0, 215, 0, 285);
+            nameGrad.addColorStop(0, '#fff4cc');
+            nameGrad.addColorStop(0.5, '#f2c94c');
+            nameGrad.addColorStop(1, '#c59326');
+            ctx.fillStyle = nameGrad;
+            ctx.fillText(champName, W / 2, 268);
+
+            // Winning Commander
+            const cmdrName = String(latest.commander || 'Unknown Commander');
+            let cmdrSize = 30;
+            ctx.font = `600 ${cmdrSize}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+            while (ctx.measureText(cmdrName).width > W - 200 && cmdrSize > 18) {
+                cmdrSize -= 2;
+                ctx.font = `600 ${cmdrSize}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+            }
+            ctx.fillStyle = '#e6ecf5';
+            ctx.fillText(`Helmed by ${cmdrName}`, W / 2, 322);
+
+            // Divider line
+            const divGrad = ctx.createLinearGradient(160, 0, W - 160, 0);
+            divGrad.addColorStop(0, 'rgba(212, 175, 55, 0)');
+            divGrad.addColorStop(0.5, 'rgba(212, 175, 55, 0.75)');
+            divGrad.addColorStop(1, 'rgba(212, 175, 55, 0)');
+            ctx.strokeStyle = divGrad;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(160, 360);
+            ctx.lineTo(W - 160, 360);
+            ctx.stroke();
+
+            // Pod Roster Grid
+            const participants = latest.participants && typeof latest.participants === 'object'
+                ? Object.entries(latest.participants).map(([pid, p]) => ({
+                    id: pid,
+                    name: p.name || 'Player',
+                    commander: p.commander || '',
+                    isWinner: pid === latest.winnerId
+                }))
+                : Object.entries(data?.players || {}).map(([pid, p]) => ({
+                    id: pid,
+                    name: p.name || 'Player',
+                    commander: p.selected || '',
+                    isWinner: pid === latest.winnerId
+                }));
+
+            const roster = participants.slice(0, 6);
+            if (roster.length > 0) {
+                ctx.fillStyle = '#9aa4b8';
+                ctx.font = '700 14px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('POD ROSTER', W / 2, 392);
+
+                const cols = Math.min(3, roster.length);
+                const rows = Math.ceil(roster.length / cols);
+                const cardW = cols === 1 ? 420 : (cols === 2 ? 460 : 330);
+                const cardH = rows === 1 ? 92 : 66;
+                const gapX = 24;
+                const gapY = 14;
+                const totalW = cols * cardW + (cols - 1) * gapX;
+                const startX = (W - totalW) / 2;
+                const startY = 412;
+
+                const truncateText = (str, maxW) => {
+                    if (ctx.measureText(str).width <= maxW) return str;
+                    let s = str;
+                    while (s.length > 3 && ctx.measureText(s + '…').width > maxW) {
+                        s = s.slice(0, -1);
+                    }
+                    return s + '…';
+                };
+
+                roster.forEach((entry, idx) => {
+                    const col = idx % cols;
+                    const row = Math.floor(idx / cols);
+                    const x = startX + col * (cardW + gapX);
+                    const y = startY + row * (cardH + gapY);
+
+                    ctx.fillStyle = entry.isWinner ? 'rgba(212, 175, 55, 0.14)' : 'rgba(255, 255, 255, 0.04)';
+                    ctx.strokeStyle = entry.isWinner ? 'rgba(212, 175, 55, 0.65)' : 'rgba(255, 255, 255, 0.12)';
+                    ctx.lineWidth = 1.5;
+                    ctx.beginPath();
+                    ctx.roundRect(x, y, cardW, cardH, 10);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    ctx.textAlign = 'left';
+                    ctx.fillStyle = entry.isWinner ? '#f3d078' : '#ffffff';
+                    ctx.font = '700 18px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+                    const namePrefix = entry.isWinner ? '👑 ' : '';
+                    ctx.fillText(truncateText(namePrefix + entry.name, cardW - 28), x + 14, y + (rows === 1 ? 36 : 27));
+
+                    ctx.fillStyle = '#a8b3c7';
+                    ctx.font = '500 15px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+                    ctx.fillText(truncateText(entry.commander || 'Commander', cardW - 28), x + 14, y + (rows === 1 ? 66 : 50));
+                });
+            }
+
+            // Footer watermark
+            ctx.textAlign = 'center';
+            ctx.fillStyle = 'rgba(212, 175, 55, 0.72)';
+            ctx.font = '600 15px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+            ctx.fillText(`edhchallenge.com/?room=${roomCode}`, W / 2, H - 46);
+
+            const fileName = `edhchallenge-pod-${roomCode.toLowerCase()}-trophy.png`;
+            const triggerDownload = (href) => {
+                const a = document.createElement('a');
+                a.href = href;
+                a.download = fileName;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+            };
+
+            if (typeof canvas.toBlob === 'function') {
+                canvas.toBlob((blob) => {
+                    if (!blob) {
+                        triggerDownload(canvas.toDataURL('image/png'));
+                    } else {
+                        const url = URL.createObjectURL(blob);
+                        triggerDownload(url);
+                        setTimeout(() => URL.revokeObjectURL(url), 4000);
+                    }
+                    showToast("🖼️ Trophy Card PNG downloaded!", false, 3000, true);
+                }, 'image/png');
+            } else {
+                triggerDownload(canvas.toDataURL('image/png'));
+                showToast("🖼️ Trophy Card PNG downloaded!", false, 3000, true);
+            }
+        } catch (err) {
+            console.error('downloadTrophyCardPng failed:', err);
+            showToast("Failed to generate Trophy Card PNG.", true);
+        }
+    };
+
+    window.startPodRematch = async () => {
+        playSound('sfx-choose');
+        if (!state.currentRoom) return showToast("No active pod found.", true);
+        if (!state.isHost) return showToast("Only the pod host can start a rematch.", true);
+
+        const startBtn = document.getElementById('startDraftBtn');
+        showToast("🔄 Starting rematch with the same pod!", false, 3200, true);
+        if (startBtn && !startBtn.disabled) {
+            startBtn.click();
+            return;
+        }
+        // Fallback if startDraftBtn is unavailable or not rendered
+        try {
+            const snap = await get(ref(db, `rooms/${state.currentRoom}/settings`));
+            const settings = snap.val() || {};
+            if (settings.draftFormat && settings.draftFormat !== 'independent') {
+                const startDraftFn = httpsCallable(functions, 'hostStartInteractiveDraft');
+                await startDraftFn({ roomId: state.currentRoom, settings: { ...settings, status: 'rolling' } });
+            } else {
+                const { update } = await import("https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js");
+                await update(ref(db, `rooms/${state.currentRoom}/settings`), { status: 'rolling' });
+            }
+        } catch (err) {
+            console.error('startPodRematch fallback failed:', err);
+            showToast("Failed to start rematch: " + (err?.message || err), true);
+        }
     };
 
     window.openDeclareWinner = async () => {
@@ -158,7 +536,7 @@ export function initRoomActionsModule(utils, state) {
                 const result = await declareFn({ roomId: state.currentRoom, winnerId: winnerId });
                 document.getElementById('winnerModal').classList.remove('show');
                 setTimeout(() => document.getElementById('winnerModal').style.display='none', 300);
-                showToast(`👑 ${result.data.winnerName} takes the crown! Playgroup reset.`, false, 3000, true);
+                showToast(`👑 ${result.data.winnerName} takes the crown! Copy the Discord Trophy Summary or start a 1-click rematch from the Champion Banner.`, false, 5500, true);
                 
                 // Trigger Victory Celebration Overlay
                 const confContainer = document.createElement('div');
