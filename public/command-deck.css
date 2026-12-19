@@ -1998,3 +1998,270 @@ textarea:focus {
         grid-template-columns: 1fr 1fr;
     }
 }
+
+/* ============================================================================
+   PERFORMANCE ACCELERATION — Eliminate GPU Blur Thrashing & Hidden-View Work
+   ============================================================================ */
+
+/* Skip layout/style/paint & pause animations on inactive views & closed modals */
+.view-section:not(.active) {
+    content-visibility: hidden !important;
+    contain: layout style paint !important;
+}
+
+.view-section:not(.active) *,
+.modal-overlay:not(.show),
+.modal-overlay:not(.show) *,
+.modal-backdrop:not(.show),
+.modal-backdrop:not(.show) *,
+.inspect-modal-backdrop:not(.show),
+.war-room-backdrop:not(.show) {
+    animation: none !important;
+    transition: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+/* Remove redundant backdrop-filter blurs on opaque dark surfaces (44 -> ~2 layers) */
+.master-navbar,
+.nav-popup-menu,
+.toast,
+.lobby-container,
+.room-code-card,
+.host-settings,
+.dashboard-header-card,
+.booster-control-card,
+.booster-ev-card,
+.nav-tabs,
+.card,
+.active-collection-banner,
+.collection-progress-card,
+.cd-hub-choice-badge,
+.cd-pod-cmdr-badge {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+/* Keep navbar crisp and opaque without blur cost */
+.master-navbar#globalNavbar {
+    background: #0d1016 !important;
+}
+
+[data-theme="light"] .master-navbar#globalNavbar {
+    background: #f5f7fa !important;
+}
+
+/* ============================================================================
+   UNIFIED MODERN BUTTON SYSTEM (Linear / Vercel / Stripe Dark-Mode Polish)
+   Overrides legacy gradients, serif uppercase text, and neon shadows.
+   ============================================================================ */
+
+.select-btn,
+.secondary-btn,
+.btn-cancel,
+.btn-confirm,
+.action-chip,
+.host-action-btn,
+.copy-invite-btn,
+.breadcrumb-btn,
+.webhook-test-btn,
+.nav-tab,
+.quick-set-chip {
+    font-family: var(--font-body, 'Inter Tight', system-ui, sans-serif) !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.01em !important;
+    text-transform: none !important;
+    border-radius: 8px !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    line-height: 1.2 !important;
+    cursor: pointer;
+    box-shadow: none !important;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease !important;
+}
+
+/* Tier 1 — Primary Gold CTA */
+.select-btn,
+.btn-confirm,
+.start-draft-cta,
+.booster-open-cta {
+    background: #e5b84b !important;
+    color: #0b0d12 !important;
+    border: 1px solid #f0cb6d !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.25) !important;
+    min-height: 36px;
+    padding: 0 16px !important;
+    font-size: 0.86rem !important;
+}
+
+.select-btn:hover,
+.btn-confirm:hover,
+.start-draft-cta:hover,
+.booster-open-cta:hover {
+    background: #edc665 !important;
+    border-color: #f6d887 !important;
+    color: #090b0f !important;
+    transform: translateY(-1px);
+}
+
+.select-btn:active,
+.btn-confirm:active,
+.start-draft-cta:active,
+.booster-open-cta:active {
+    background: #d8aa3d !important;
+    transform: translateY(0) scale(0.985) !important;
+}
+
+.select-btn:disabled,
+.secondary-btn:disabled {
+    opacity: 0.5 !important;
+    cursor: not-allowed !important;
+    transform: none !important;
+}
+
+/* Tier 2 — Secondary Neutral Surface */
+.secondary-btn,
+.action-chip,
+.copy-invite-btn,
+.breadcrumb-btn,
+.webhook-test-btn,
+.host-action-btn.clear {
+    background: #171c26 !important;
+    color: #e6edf3 !important;
+    border: 1px solid rgba(255, 255, 255, 0.11) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
+    min-height: 36px;
+    padding: 0 14px !important;
+    font-size: 0.84rem !important;
+}
+
+.secondary-btn:hover,
+.action-chip:hover,
+.copy-invite-btn:hover,
+.breadcrumb-btn:hover,
+.webhook-test-btn:hover,
+.host-action-btn.clear:hover {
+    background: #1f2634 !important;
+    border-color: rgba(255, 255, 255, 0.22) !important;
+    color: #ffffff !important;
+    transform: translateY(-1px);
+}
+
+.secondary-btn:active,
+.action-chip:active,
+.copy-invite-btn:active,
+.breadcrumb-btn:active,
+.webhook-test-btn:active {
+    background: #141923 !important;
+    transform: translateY(0) scale(0.985) !important;
+}
+
+/* Accent-tinted primary chips (War Room / Simulate) */
+.cd-dash-ribbon .cd-chip-primary {
+    background: rgba(229, 184, 75, 0.14) !important;
+    border-color: rgba(229, 184, 75, 0.4) !important;
+    color: #f0cb6d !important;
+}
+
+.cd-dash-ribbon .cd-chip-primary:hover {
+    background: rgba(229, 184, 75, 0.22) !important;
+    border-color: #e5b84b !important;
+}
+
+.cd-dash-ribbon .cd-chip-emerald {
+    background: rgba(16, 185, 129, 0.13) !important;
+    border-color: rgba(16, 185, 129, 0.4) !important;
+    color: #34d399 !important;
+}
+
+.cd-dash-ribbon .cd-chip-emerald:hover {
+    background: rgba(16, 185, 129, 0.22) !important;
+    border-color: #10b981 !important;
+}
+
+/* Tier 4 — Restrained Destructive */
+.btn-cancel,
+.host-action-btn.kick {
+    background: rgba(239, 68, 68, 0.11) !important;
+    color: #fca5a5 !important;
+    border: 1px solid rgba(239, 68, 68, 0.34) !important;
+    min-height: 36px;
+    padding: 0 14px !important;
+    font-size: 0.84rem !important;
+}
+
+.btn-cancel:hover,
+.host-action-btn.kick:hover {
+    background: #dc2626 !important;
+    border-color: #ef4444 !important;
+    color: #ffffff !important;
+    transform: translateY(-1px);
+}
+
+/* Compact button size modifier */
+.cd-btn-xs,
+.cd-tool-mini-btn,
+.host-action-btn {
+    min-height: 30px !important;
+    padding: 0 11px !important;
+    font-size: 0.78rem !important;
+}
+
+/* Clean Segmented Tab Rail */
+.nav-tabs {
+    background: #11151e !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 10px !important;
+    padding: 4px !important;
+    gap: 4px !important;
+}
+
+.nav-tab {
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    color: #9aa4b2 !important;
+    min-height: 34px !important;
+    padding: 0 13px !important;
+    font-size: 0.83rem !important;
+}
+
+.nav-tab:hover {
+    color: #e6edf3 !important;
+    background: rgba(255, 255, 255, 0.04) !important;
+}
+
+.nav-tab.active {
+    background: #1e2636 !important;
+    border-color: rgba(255, 255, 255, 0.12) !important;
+    color: #f0cb6d !important;
+}
+
+/* Light-mode overrides for secondary buttons & tabs */
+[data-theme="light"] .secondary-btn,
+[data-theme="light"] .action-chip,
+[data-theme="light"] .copy-invite-btn,
+[data-theme="light"] .breadcrumb-btn,
+[data-theme="light"] .webhook-test-btn {
+    background: #ffffff !important;
+    color: #111827 !important;
+    border: 1px solid #d1d5db !important;
+}
+
+[data-theme="light"] .secondary-btn:hover,
+[data-theme="light"] .action-chip:hover {
+    background: #f3f4f6 !important;
+    border-color: #9ca3af !important;
+}
+
+[data-theme="light"] .nav-tabs {
+    background: #e5e7eb !important;
+    border-color: #d1d5db !important;
+}
+
+[data-theme="light"] .nav-tab.active {
+    background: #ffffff !important;
+    color: #92400e !important;
+    border-color: #d1d5db !important;
+}

@@ -2985,7 +2985,7 @@
                 let popularDecks = [];
 
                 try {
-                    const res = await fetch('./commander-precons.json?v=12.14');
+                    const res = await fetch('./commander-precons.json?v=12.15');
                     if (res.ok) {
                         const preconsData = await res.json();
                         if (Array.isArray(preconsData) && preconsData.length > 0) {
@@ -3021,7 +3021,7 @@
                 }
 
                 try {
-                    const popRes = await fetch('./archidekt-popular-decks.json?v=12.14');
+                    const popRes = await fetch('./archidekt-popular-decks.json?v=12.15');
                     if (popRes.ok) {
                         const popData = await popRes.json();
                         if (Array.isArray(popData) && popData.length > 0) {
@@ -10169,7 +10169,25 @@
 
         // ==================== INITIALIZATION ====================
         window.addEventListener('DOMContentLoaded', async () => {
-            loadSetsList().catch(err => console.warn('Sets load warning:', err));
+            // Defer 278KB /getSets fetch until Collection Hub is actually opened
+            let setsPreloaded = false;
+            const ensureSetsLoaded = () => {
+                if (setsPreloaded) return;
+                setsPreloaded = true;
+                loadSetsList().catch(err => console.warn('Sets load warning:', err));
+            };
+            const origOpenColTab = window.openCollectionTab;
+            if (typeof origOpenColTab === 'function' && !origOpenColTab._lazySetsWrapped) {
+                const wrapped = function() {
+                    ensureSetsLoaded();
+                    return origOpenColTab.apply(this, arguments);
+                };
+                wrapped._lazySetsWrapped = true;
+                window.openCollectionTab = wrapped;
+            }
+            if (window.location.hash.startsWith('#view-collection') || window.location.hash.startsWith('#collection') || window.location.hash.startsWith('#deck')) {
+                ensureSetsLoaded();
+            }
 
             const deckInput = document.getElementById('deckInput');
             const collectionInput = document.getElementById('collectionId');
@@ -10667,7 +10685,7 @@
         window.loadSampleDemoCollection = async function() {
             try {
                 showToast("✨ Loading Instant Demo Collection (250+ EDH Staples & Commanders)...");
-                const res = await fetch('./commander-cards-cache.json?v=12.14');
+                const res = await fetch('./commander-cards-cache.json?v=12.15');
                 const cacheObj = res.ok ? await res.json() : {};
                 const entries = Object.entries(cacheObj);
 
