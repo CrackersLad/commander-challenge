@@ -2,7 +2,7 @@
 // Real-time market pricing (TCGplayer USD, Cardmarket EUR, MTGO TIX)
 // Realistic pack collation, foils, showcase variants, and profit/loss analytics
 
-import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.15';
+import { escapeHtml, safeHttpUrl, delegateEvent } from './security-utils.js?v=12.16';
 
 let setCache = new Map(); // setCode -> { cards, rarities, info }
 let currentSimulation = null;
@@ -1516,8 +1516,11 @@ export function updateMarketAndCostDisplay() {
         `;
     }
 
-    // Trigger Dynamic Expected Value (EV) calculation
-    updateEvDisplay(setCode, market, resolvedEdition, isBox, pricing.currentCost, pricing.packsPerBox);
+    // Trigger Dynamic Expected Value (EV) calculation only when the simulator view is active
+    const simView = document.getElementById('view-booster-simulator');
+    if (simView && simView.classList.contains('active')) {
+        updateEvDisplay(setCode, market, resolvedEdition, isBox, pricing.currentCost, pricing.packsPerBox);
+    }
 }
 
 function resolveInputSetCode(val) {

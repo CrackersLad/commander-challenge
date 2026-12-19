@@ -1,6 +1,6 @@
-import { auth, functions } from './firebase-setup.js?v=12.15';
+import { auth, functions } from './firebase-setup.js?v=12.16';
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
-import { setSafeText, delegateEvent } from './security-utils.js?v=12.15';
+import { setSafeText, delegateEvent } from './security-utils.js?v=12.16';
 
 let activeAdminSwitchView = null;
 let adminAuthListenerBound = false;

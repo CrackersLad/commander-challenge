@@ -2985,7 +2985,7 @@
                 let popularDecks = [];
 
                 try {
-                    const res = await fetch('./commander-precons.json?v=12.15');
+                    const res = await fetch('./commander-precons.json?v=12.16');
                     if (res.ok) {
                         const preconsData = await res.json();
                         if (Array.isArray(preconsData) && preconsData.length > 0) {
@@ -3021,7 +3021,7 @@
                 }
 
                 try {
-                    const popRes = await fetch('./archidekt-popular-decks.json?v=12.15');
+                    const popRes = await fetch('./archidekt-popular-decks.json?v=12.16');
                     if (popRes.ok) {
                         const popData = await popRes.json();
                         if (Array.isArray(popData) && popData.length > 0) {
@@ -10167,27 +10167,28 @@
                 .catch(() => showToast("Failed to copy missing cards."));
         }
 
+        let _collectionHubHydrated = false;
+        let _pendingCollectionSetCode = null;
+        let _pendingDeckNamesToFetch = [];
+        function ensureCollectionHubHydrated() {
+            if (_collectionHubHydrated) return;
+            _collectionHubHydrated = true;
+            loadSetsList().catch(err => console.warn('Sets load warning:', err));
+            if (_pendingDeckNamesToFetch.length > 0) {
+                const toFetch = _pendingDeckNamesToFetch.slice();
+                _pendingDeckNamesToFetch = [];
+                toFetch.forEach(id => fetchDeckName(id));
+            }
+            if (_pendingCollectionSetCode) {
+                const code = _pendingCollectionSetCode;
+                _pendingCollectionSetCode = null;
+                selectSetByCode(code);
+            }
+            restoreCachedComparison().catch(err => console.warn('Restore comparison warning:', err));
+        }
+
         // ==================== INITIALIZATION ====================
         window.addEventListener('DOMContentLoaded', async () => {
-            // Defer 278KB /getSets fetch until Collection Hub is actually opened
-            let setsPreloaded = false;
-            const ensureSetsLoaded = () => {
-                if (setsPreloaded) return;
-                setsPreloaded = true;
-                loadSetsList().catch(err => console.warn('Sets load warning:', err));
-            };
-            const origOpenColTab = window.openCollectionTab;
-            if (typeof origOpenColTab === 'function' && !origOpenColTab._lazySetsWrapped) {
-                const wrapped = function() {
-                    ensureSetsLoaded();
-                    return origOpenColTab.apply(this, arguments);
-                };
-                wrapped._lazySetsWrapped = true;
-                window.openCollectionTab = wrapped;
-            }
-            if (window.location.hash.startsWith('#view-collection') || window.location.hash.startsWith('#collection') || window.location.hash.startsWith('#deck')) {
-                ensureSetsLoaded();
-            }
 
             const deckInput = document.getElementById('deckInput');
             const collectionInput = document.getElementById('collectionId');
@@ -10264,7 +10265,7 @@
                     const sanitized = sanitizeDeckInput(id);
                     if (sanitized) {
                         activeDeckIds.add(sanitized);
-                        fetchDeckName(sanitized);
+                        _pendingDeckNamesToFetch.push(sanitized);
                     }
                 });
                 renderDeckChips();
@@ -10316,13 +10317,13 @@
             if (landsCheckbox) landsCheckbox.checked = landsVal;
 
             if (urlSetCode) {
-                selectSetByCode(urlSetCode);
+                _pendingCollectionSetCode = urlSetCode;
             }
 
             switchTab(urlTab, false);
 
-            // Only switch view to collection hub if explicitly requested via trade link or hash
-            const hasCollectionHash = window.location.hash.startsWith('#view-collection') || window.location.hash.startsWith('#collection') || window.location.hash.startsWith('#deck');
+            // Only switch view & hydrate Collection Hub immediately if explicitly requested via trade link or hash
+            const hasCollectionHash = window.location.hash.startsWith('#view-collection') || window.location.hash.startsWith('#collection') || window.location.hash.startsWith('#deck') || window.location.hash.startsWith('#trade-');
             if (isTradeLink || hasCollectionHash) {
                 if (typeof window.switchView === 'function') {
                     window.switchView('view-collection-hub', false);
@@ -10331,25 +10332,29 @@
                     const el = document.getElementById('view-collection-hub');
                     if (el) el.classList.add('active');
                 }
+                ensureCollectionHubHydrated();
             }
 
             // Initialize Firebase Auth
             initFirebaseAuth();
 
-            // Automatically restore previous comparison results across page refreshes
-            await restoreCachedComparison();
-
             window.addEventListener('hashchange', async () => {
                 const isTrade = await checkIncomingTradeLink();
+                const hashNow = window.location.hash || '';
+                const isColHash = hashNow.startsWith('#view-collection') || hashNow.startsWith('#collection') || hashNow.startsWith('#deck') || hashNow.startsWith('#trade-');
                 if (isTrade) {
                     if (typeof window.switchView === 'function') window.switchView('view-collection-hub');
+                    ensureCollectionHubHydrated();
                     switchTab('trade');
+                } else if (isColHash) {
+                    ensureCollectionHubHydrated();
                 }
             });
         });
 
         // ==================== CROSS-TOOL INTEGRATION EXPORTS ====================
         window.openCollectionTab = function(tab, options = {}) {
+            ensureCollectionHubHydrated();
             if (typeof window.switchView === 'function') {
                 window.switchView('view-collection-hub');
             } else {
@@ -10685,7 +10690,7 @@
         window.loadSampleDemoCollection = async function() {
             try {
                 showToast("✨ Loading Instant Demo Collection (250+ EDH Staples & Commanders)...");
-                const res = await fetch('./commander-cards-cache.json?v=12.15');
+                const res = await fetch('./commander-cards-cache.json?v=12.16');
                 const cacheObj = res.ok ? await res.json() : {};
                 const entries = Object.entries(cacheObj);
 

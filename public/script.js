@@ -1,23 +1,23 @@
-import { db, auth, functions } from './firebase-setup.js?v=12.15';
-import { fetchDeckPriceLocal } from './deck-parser.js?v=12.15';
-import { getArchives } from './data-service.js?v=12.15';
-import { initDeckActionsModule } from './deck-actions.js?v=12.15';
-import { initRoomActionsModule } from './room-actions.js?v=12.15';
-import { initPlayerViewModule } from './player-view.js?v=12.15';
-import { initAdminModule } from './admin.js?v=12.15';
-import { initCalendarModule } from './calendar.js?v=12.15';
-import { initAuthModule } from './auth.js?v=12.15';
-import { initHubModule } from './hub.js?v=12.15';
-import { initProfileModule } from './profile.js?v=12.15';
-import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.15';
-import { initWarRoom, openWarRoom } from './war-room.js?v=12.15';
-import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.15';
-import { initBoosterDraftModule } from './booster-draft.js?v=12.15';
-import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.15';
+import { db, auth, functions } from './firebase-setup.js?v=12.16';
+import { fetchDeckPriceLocal } from './deck-parser.js?v=12.16';
+import { getArchives } from './data-service.js?v=12.16';
+import { initDeckActionsModule } from './deck-actions.js?v=12.16';
+import { initRoomActionsModule } from './room-actions.js?v=12.16';
+import { initPlayerViewModule } from './player-view.js?v=12.16';
+import { initAdminModule } from './admin.js?v=12.16';
+import { initCalendarModule } from './calendar.js?v=12.16';
+import { initAuthModule } from './auth.js?v=12.16';
+import { initHubModule } from './hub.js?v=12.16';
+import { initProfileModule } from './profile.js?v=12.16';
+import { initCardInspector, openCardInspector } from './card-inspector.js?v=12.16';
+import { initWarRoom, openWarRoom } from './war-room.js?v=12.16';
+import { initBoosterSimulatorModule, crackBoosterProduct, updateMarketAndCostDisplay, setSortMode, setFilterMode } from './booster-simulator.js?v=12.16';
+import { initBoosterDraftModule } from './booster-draft.js?v=12.16';
+import { buildGoogleCalendarUrl, downloadIcsFile, testDiscordWebhook } from './calendar-webhook-utils.js?v=12.16';
 import { ref, set, get, onValue, update, remove, increment, runTransaction, onDisconnect } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-functions.js";
 import { signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
-import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.15';
+import { escapeHtml, safeHttpUrl, getAuthHeaders, delegateEvent, getFunctionUrl } from './security-utils.js?v=12.16';
 
 window.openCardInspector = openCardInspector;
 
@@ -110,10 +110,10 @@ function fetchAndPopulateSets() {
                     .filter(set => ['core', 'expansion', 'masters', 'draft_innovation', 'funny', 'commander'].includes(set.set_type) && set.card_count > 30)
                     .sort((a, b) => new Date(b.released_at) - new Date(a.released_at));
 
-                // Booster-eligible sets exclude preconstructed commander deck sets (which do not have booster packs)
-                const boosterSets = scryfallSets.filter(s => s.set_type !== 'commander');
-                const releasedSets = boosterSets.filter(s => new Date(s.released_at) <= today && s.card_count > 40);
-                const newestSet = releasedSets[0] || boosterSets[0] || scryfallSets[0];
+                // Booster-eligible sets exclude preconstructed commander deck sets & digital-only releases
+                const boosterSets = scryfallSets.filter(s => s.set_type !== 'commander' && !s.digital);
+                const releasedSets = boosterSets.filter(s => new Date(s.released_at) <= today && s.card_count > 100);
+                const newestSet = releasedSets[0] || boosterSets.filter(s => new Date(s.released_at) <= today && s.card_count > 40)[0] || boosterSets[0] || scryfallSets[0];
                 window.latestReleasedSet = newestSet;
                 window.latestQuickSets = releasedSets.slice(0, 7);
 
@@ -164,7 +164,8 @@ function fetchAndPopulateSets() {
                 // Auto-set the Booster Simulator input to the newest set if not yet customized
                 if (boosterSetInput && newestSet && (!boosterSetInput.value || boosterSetInput.value.includes('Duskmourn'))) {
                     boosterSetInput.value = `${newestSet.name} (${newestSet.code.toUpperCase()})`;
-                    if (typeof updateMarketAndCostDisplay === 'function') {
+                    const simView = document.getElementById('view-booster-simulator');
+                    if (simView && simView.classList.contains('active') && typeof updateMarketAndCostDisplay === 'function') {
                         updateMarketAndCostDisplay();
                     }
                 }
@@ -2728,8 +2729,8 @@ window.isExplicitSignOut = false;
 initAdminModule(utils);
 initHubModule(utils, state, { initDashboard, initLobby });
 initCalendarModule(utils, state);
-import('./deck-builder-view.js?v=12.15').then(module => module.initDeckBuilderModule(utils, state));
-import('./command-center-extras.js?v=12.15').then(module => module.initCommandCenterExtras(utils, state));
+import('./deck-builder-view.js?v=12.16').then(module => module.initDeckBuilderModule(utils, state));
+import('./command-center-extras.js?v=12.16').then(module => module.initCommandCenterExtras(utils, state));
 initAuthModule(utils, state);
 initProfileModule(utils, state);
 initDeckActionsModule(utils, state);
