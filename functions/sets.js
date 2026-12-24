@@ -528,20 +528,30 @@ function findCollectionMatch(setCard, collectionLookup, matchMode = "exact", set
     const inDecksQty = matchedEntry?.inDecks || 0;
 
     // What prints represent ownership for this checklist card?
-    // In "distinct" mode (1 row per card name), ALL copies in this set (e.g. both #3 and #199) count as collected in this set!
-    // In "all" mode (each collector number has its own row), this row represents the exact collector number.
+    // In "all" mode (each collector number has its own row), ALWAYS bind this row to its exact collector number
+    // so e.g. 3x #66 and 1x #206 are never merged into 4x on both rows (even in matchMode === "name").
+    // In "distinct" mode (1 row per card name), ALL copies in this set count toward distinct set completion,
+    // while exactCardQty + sameSetVariants preserve the exact per-collector-number breakdown (#66 vs #206).
     let relevantOwnedPrints = [];
     let relevantQty = 0;
 
-    if (matchMode === "name") {
+    if (setScope === "all") {
+        if (exactCardQty > 0) {
+            relevantOwnedPrints = aggExactCardPrints;
+            relevantQty = exactCardQty;
+        } else if (matchMode === "name" && thisSetTotalQty === 0 && otherSetsQty > 0) {
+            relevantOwnedPrints = aggOtherSetPrints;
+            relevantQty = otherSetsQty;
+        } else {
+            relevantOwnedPrints = [];
+            relevantQty = 0;
+        }
+    } else if (matchMode === "name") {
         relevantOwnedPrints = aggAllPrints;
         relevantQty = totalAcrossAllSets;
-    } else if (setScope === "distinct") {
+    } else {
         relevantOwnedPrints = aggThisSetAllPrints;
         relevantQty = thisSetTotalQty;
-    } else {
-        relevantOwnedPrints = aggExactCardPrints;
-        relevantQty = exactCardQty;
     }
 
     const isCollected = relevantQty > 0;
@@ -565,8 +575,8 @@ function findCollectionMatch(setCard, collectionLookup, matchMode = "exact", set
     }
     const finishesBreakdown = Array.from(finishMap.values());
 
-    // Summaries of other variants in this same set (e.g. if looking at #3 in "all" mode, mention #199)
-    const sameSetVariants = (setScope === "all") ? aggSameSetOtherPrints : [];
+    // Summaries of other variants in this same set (e.g. if row is #66, report 1x #206 in BOTH "distinct" and "all" modes)
+    const sameSetVariants = aggSameSetOtherPrints;
     const sameSetVariantsSummary = sameSetVariants.map(v => `${v.quantity}x #${v.collectorNumber}${v.finish !== 'Normal' ? ' (' + v.finish + ')' : ''}`).join(", ");
 
     // Summaries of prints in OTHER sets ONLY (never same-set variants!)
@@ -591,6 +601,7 @@ function findCollectionMatch(setCard, collectionLookup, matchMode = "exact", set
         inDecksQty,
         availableQty,
         totalOwnedAcrossAnySet: totalAcrossAllSets,
+        exactCardQty,
         exactSetQty: (setScope === "distinct") ? thisSetTotalQty : exactCardQty,
         thisSetTotalQty,
         otherSetsQty,
@@ -739,6 +750,7 @@ async function compareCollectionToSet({
             in_decks: match.inDecksQty,
             available_qty: match.availableQty,
             total_owned_across_any_set: match.totalOwnedAcrossAnySet,
+            exact_card_qty: match.exactCardQty,
             exact_set_qty: match.exactSetQty,
             this_set_total_qty: match.thisSetTotalQty,
             other_sets_qty: match.otherSetsQty,

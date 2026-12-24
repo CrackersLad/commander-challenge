@@ -4250,7 +4250,7 @@
         window.loadSampleDemoCollection = async function() {
             try {
                 showToast("✨ Loading Instant Demo Collection (250+ EDH Staples & Commanders)...");
-                const res = await fetch('./commander-cards-cache.json?v=12.17');
+                const res = await fetch('./commander-cards-cache.json?v=12.18');
                 const cacheObj = res.ok ? await res.json() : {};
                 const entries = Object.entries(cacheObj);
 

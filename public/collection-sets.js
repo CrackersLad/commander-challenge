@@ -599,13 +599,16 @@
                 const ownedQty = c.owned_qty || 0;
                 const inDecks = c.in_decks || 0;
                 const isCollected = Boolean(c.is_collected);
+                const exactCardQty = c.exact_card_qty != null ? c.exact_card_qty : (c.exact_set_qty || 0);
                 const exactSetQty = c.exact_set_qty || 0;
                 const thisSetTotalQty = c.this_set_total_qty || exactSetQty;
                 const totalOwnedAcrossAnySet = c.total_owned_across_any_set || 0;
                 const otherEditionsSummary = c.other_editions_summary || '';
                 const sameSetVariantsSummary = c.same_set_variants_summary || '';
+                const sameSetVariantsOwned = Array.isArray(c.same_set_variants_owned) ? c.same_set_variants_owned : [];
                 const otherSetsCount = c.other_sets_qty != null ? c.other_sets_qty : Math.max(0, totalOwnedAcrossAnySet - thisSetTotalQty);
                 const isReprintFromOtherSet = isCollected && exactSetQty === 0 && otherSetsCount > 0;
+                const hasMixedSameSetPrints = isCollected && !isReprintFromOtherSet && sameSetVariantsOwned.length > 0 && exactCardQty !== ownedQty;
                 const activeFinish = c.finish || c.card_finish || c.owned_finish || 'Normal';
 
                 const leftDiv = document.createElement('div');
@@ -634,8 +637,16 @@
                         qtyBadge.style.background = 'rgba(16, 185, 129, 0.15)';
                         qtyBadge.style.color = '#34d399';
                         qtyBadge.style.borderColor = 'rgba(16, 185, 129, 0.35)';
-                        qtyBadge.textContent = `${ownedQty}x`;
-                        qtyBadge.title = `You own ${ownedQty} ${ownedQty === 1 ? 'copy' : 'copies'} from this set (${finishesText})`;
+                        if (hasMixedSameSetPrints && exactCardQty > 0) {
+                            qtyBadge.textContent = `${exactCardQty}x`;
+                            qtyBadge.title = `You own ${exactCardQty}x #${c.collector_number} plus ${sameSetVariantsSummary} (${ownedQty}x total in this set)`;
+                        } else if (hasMixedSameSetPrints && exactCardQty === 0) {
+                            qtyBadge.textContent = `${ownedQty}x`;
+                            qtyBadge.title = `0x #${c.collector_number} • Owned as alt art in this set: ${sameSetVariantsSummary}`;
+                        } else {
+                            qtyBadge.textContent = `${ownedQty}x`;
+                            qtyBadge.title = `You own ${ownedQty} ${ownedQty === 1 ? 'copy' : 'copies'} of #${c.collector_number} (${finishesText})`;
+                        }
                     }
                 } else {
                     qtyBadge.style.background = 'rgba(239, 68, 68, 0.1)';
@@ -695,12 +706,19 @@
                         editionPill = `<span class="badge" style="background: rgba(56, 189, 248, 0.12); color: #38bdf8; font-size: 0.74rem; border: 1px solid rgba(56, 189, 248, 0.3);">Reprint: 0x this set • ${otherSetsCount}x other${safeOtherEditions ? ' (' + safeOtherEditions + ')' : ''}</span>`;
                     } else {
                         if (safeSameSetVariants) {
-                            editionPill += `<span class="badge" style="background: rgba(168, 85, 247, 0.12); color: #c084fc; font-size: 0.72rem; border: 1px solid rgba(168, 85, 247, 0.3);" title="You also own another printing/variant of this card in this set">🎨 Also in set: ${safeSameSetVariants}</span> `;
+                            const variantLabel = (hasMixedSameSetPrints && exactCardQty === 0)
+                                ? `🎨 Owned as: ${safeSameSetVariants} (0x #${escapeHtml(c.collector_number || '')})`
+                                : (hasMixedSameSetPrints
+                                    ? `🎨 +${safeSameSetVariants} (${ownedQty}x total in set)`
+                                    : `🎨 Also in set: ${safeSameSetVariants}`);
+                            editionPill += `<span class="badge" style="background: rgba(168, 85, 247, 0.12); color: #c084fc; font-size: 0.72rem; border: 1px solid rgba(168, 85, 247, 0.3);" title="Breakdown of collector numbers owned in this set">${variantLabel}</span> `;
                         }
                         if (otherSetsCount > 0) {
                             editionPill += `<span class="badge" style="background: rgba(255, 255, 255, 0.05); color: var(--text-muted); font-size: 0.72rem;">(${exactSetQty}x this set • ${otherSetsCount}x other sets${safeOtherEditions ? ': ' + safeOtherEditions : ''})</span>`;
                         }
                     }
+                } else if (safeSameSetVariants) {
+                    editionPill = `<span class="badge" style="background: rgba(168, 85, 247, 0.12); color: #c084fc; font-size: 0.74rem; border: 1px solid rgba(168, 85, 247, 0.3);" title="You own a different collector number / art of this card in this set">🎨 Owned as ${safeSameSetVariants}</span>`;
                 } else if (otherSetsCount > 0) {
                     editionPill = `<span class="badge" style="background: rgba(234, 179, 8, 0.12); color: #facc15; font-size: 0.74rem; border: 1px solid rgba(234, 179, 8, 0.3);" title="You own copies from a different set">⚠️ Owned in other set (${otherSetsCount}x total${safeOtherEditions ? ': ' + safeOtherEditions : ''})</span>`;
                 }
@@ -738,7 +756,13 @@
                         statusSpan.textContent = `Reprint (${otherEditionsSummary || 'Other Set'})`;
                     } else {
                         statusSpan.className = 'status-owned';
-                        statusSpan.textContent = ownedQty > 1 ? `Collected (${ownedQty}x)` : `Collected (1x)`;
+                        if (hasMixedSameSetPrints && exactCardQty > 0) {
+                            statusSpan.textContent = `Collected (${exactCardQty}x #${c.collector_number} + ${sameSetVariantsSummary})`;
+                        } else if (hasMixedSameSetPrints && exactCardQty === 0) {
+                            statusSpan.textContent = `Collected (${sameSetVariantsSummary})`;
+                        } else {
+                            statusSpan.textContent = ownedQty > 1 ? `Collected (${ownedQty}x)` : `Collected (1x)`;
+                        }
                     }
                 } else {
                     statusSpan.className = 'status-missing';

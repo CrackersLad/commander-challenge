@@ -1920,5 +1920,67 @@ describe("Milestone 2 Cloud Functions Security Hardening", () => {
             assert.equal(harness.db.root.rooms.LEGACY2.hostUid, "host_uid_2");
             assert.equal(harness.db.root.rooms.LEGACY2.memberUids.host_uid_2, true);
         });
+
+        it("compareCollectionToSet separates same-set collector numbers (#66 vs #206) in distinct and all modes", async () => {
+            const prefetchedAllSets = [{ code: "tst", name: "Test Set", released_at: "2025-01-01", set_type: "expansion", card_count: 250 }];
+            const prefetchedSetCards = {
+                setInfo: prefetchedAllSets[0],
+                cards: [
+                    {
+                        id: "c66", name: "Dreaded Bat-Cloud", cleanName: "dreaded bat-cloud",
+                        set: "tst", collector_number: "66", rarity: "rare", type_line: "Creature — Bat",
+                        mana_cost: "{2}{B}", colors: ["B"], color_identity: ["B"],
+                        image_url: "https://cards.scryfall.io/normal/66.jpg",
+                        scryfall_uri: "https://scryfall.com/card/tst/66",
+                        finish: "Normal", is_foil: false, possible_finishes: ["nonfoil"],
+                        prices: { numericUsd: 2, numericEur: 1.5 }, is_basic_land: false
+                    },
+                    {
+                        id: "c206", name: "Dreaded Bat-Cloud", cleanName: "dreaded bat-cloud",
+                        set: "tst", collector_number: "206", rarity: "rare", type_line: "Creature — Bat",
+                        mana_cost: "{2}{B}", colors: ["B"], color_identity: ["B"],
+                        image_url: "https://cards.scryfall.io/normal/206.jpg",
+                        scryfall_uri: "https://scryfall.com/card/tst/206",
+                        finish: "Normal", is_foil: false, possible_finishes: ["nonfoil"],
+                        prices: { numericUsd: 5, numericEur: 4 }, is_basic_land: false
+                    }
+                ]
+            };
+            const collectionItems = [
+                { name: "Dreaded Bat-Cloud", setCode: "tst", collectorNumber: "66", quantity: 3, finish: "Normal" },
+                { name: "Dreaded Bat-Cloud", setCode: "tst", collectorNumber: "206", quantity: 1, finish: "Normal" }
+            ];
+
+            // 1. Distinct mode: 1 row (#66), exact_card_qty = 3, owned_qty = 4 total in set, same_set_variants_summary includes 1x #206
+            const distinctRes = await setsMod.compareCollectionToSet({
+                collectionItems, setCode: "tst", matchMode: "exact", setScope: "distinct",
+                prefetchedSetCards, prefetchedAllSets
+            });
+            assert.equal(distinctRes.cards.length, 1);
+            assert.equal(distinctRes.cards[0].collector_number, "66");
+            assert.equal(distinctRes.cards[0].exact_card_qty, 3);
+            assert.equal(distinctRes.cards[0].owned_qty, 4);
+            assert.equal(distinctRes.cards[0].same_set_variants_owned.length, 1);
+            assert.equal(distinctRes.cards[0].same_set_variants_owned[0].collectorNumber, "206");
+            assert.equal(distinctRes.cards[0].same_set_variants_owned[0].quantity, 1);
+            assert.match(distinctRes.cards[0].same_set_variants_summary, /1x #206/);
+
+            // 2. All variants mode (exact AND name): #66 has 3x, #206 has 1x (never merged to 4x on both rows)
+            for (const mode of ["exact", "name"]) {
+                const allRes = await setsMod.compareCollectionToSet({
+                    collectionItems, setCode: "tst", matchMode: mode, setScope: "all",
+                    prefetchedSetCards, prefetchedAllSets
+                });
+                assert.equal(allRes.cards.length, 2);
+                const row66 = allRes.cards.find(c => c.collector_number === "66");
+                const row206 = allRes.cards.find(c => c.collector_number === "206");
+                assert.equal(row66.owned_qty, 3);
+                assert.equal(row66.exact_card_qty, 3);
+                assert.match(row66.same_set_variants_summary, /1x #206/);
+                assert.equal(row206.owned_qty, 1);
+                assert.equal(row206.exact_card_qty, 1);
+                assert.match(row206.same_set_variants_summary, /3x #66/);
+            }
+        });
     });
 });
